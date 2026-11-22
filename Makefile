@@ -22,7 +22,7 @@ SYMFONY_TEST = $(DOCKER_COMP) exec -T -e APP_ENV=test app bin/console
 # Misc
 .DEFAULT_GOAL   = help
 .PHONY          : help seed translations igor openapi lint lint-fix lint-twig phpstan phpstan-pr \
-                  test test-browser test-coverage test-prepare build builddev buildapp buildappdev \
+                  test test-browser test-coverage test-authentik test-prepare build builddev buildapp buildappdev \
                   buildpgadmin setuplocalenv up start stop logs bash exec composer \
                   sf cc migrate migrate-to migration-up \
                   migration-down migration-diff preparemailman preparelistmonk stripewebhooksecret
@@ -99,7 +99,8 @@ phpstan-pr: ## Regenerate the baseline against main, then analyse this branch ag
 
 test: ## Start tests with phpunit, pass the parameter "c=" to add options to phpunit, example: make test c="--stop-on-failure" (browser tests: make test-browser)
 	@$(eval c ?=)
-	@$(DOCKER_COMP) exec -T -e APP_ENV=test app bin/phpunit $(c)
+	# The authentik group points at a live source and is run through `make test-authentik`.
+	@$(DOCKER_COMP) exec -T -e APP_ENV=test app bin/phpunit --exclude-group authentik $(c)
 
 # The server the browser drives uses a connection of its own, outside the transaction every other test is rolled
 # back with, so signing in leaves security events behind that the rest of the suite counts. The seed is put back when
@@ -114,7 +115,21 @@ test-browser: ## Run the browser tests, which drive Chromium against a server of
 # Only the ordinary suite is measured; browser coverage is not part of the number. Covering all of src needs more than
 # the container's 512M default, so the memory limit is raised rather than letting PHPUnit abort.
 test-coverage: ## Print the coverage of src/, which is the number CI compares against the default branch
-	@$(DOCKER_COMP) exec -T -e APP_ENV=test app sh -c 'mkdir -p var/coverage && php -d memory_limit=-1 bin/phpunit --coverage-clover var/coverage/clover.xml && php tests/Coverage/summary.php'
+	@$(DOCKER_COMP) exec -T -e APP_ENV=test app sh -c 'mkdir -p var/coverage && php -d memory_limit=-1 bin/phpunit --exclude-group authentik --coverage-clover var/coverage/clover.xml && php tests/Coverage/summary.php'
+
+# The authentik group points at a live source and deletes what it creates, so the endpoint and both tokens come from
+# `.env.local` (which `make start` fills from the dist file) and are passed as real environment variables, which the
+# test bootstrap does not override with the dummies of `.env.test`.
+test-authentik: ## Run the SCIM integration tests (group authentik) against the local source; make start first
+	@$(eval c ?=)
+	@BASE=$$(sed -n 's/^SCIM_AUTHENTIK_BASE_URL=//p' .env.local | tail -1 | tr -d '"'); \
+	TOKEN=$$(sed -n 's/^SCIM_AUTHENTIK_TOKEN=//p' .env.local | tail -1 | tr -d '"'); \
+	ADMIN_TOKEN=$$(sed -n 's/^SCIM_AUTHENTIK_ADMIN_TOKEN=//p' .env.local | tail -1 | tr -d '"'); \
+	if [ -z "$$BASE" ] || [ -z "$$TOKEN" ] || [ -z "$$ADMIN_TOKEN" ]; then \
+		echo "SCIM_AUTHENTIK_BASE_URL, SCIM_AUTHENTIK_TOKEN or SCIM_AUTHENTIK_ADMIN_TOKEN is missing from .env.local; run make start first." >&2; \
+		exit 1; \
+	fi; \
+	$(DOCKER_COMP) exec -T -e APP_ENV=test -e SCIM_AUTHENTIK_BASE_URL="$$BASE" -e SCIM_AUTHENTIK_TOKEN="$$TOKEN" -e SCIM_AUTHENTIK_ADMIN_TOKEN="$$ADMIN_TOKEN" app bin/phpunit --group authentik $(c)
 
 # The schemas are built from the mapping metadata rather than by the migrations: what the tests run against is what
 # the entities say, and the migrations are checked separately by the migration workflow. The projection is filled by
