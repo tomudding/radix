@@ -134,6 +134,29 @@ final class BoardMemberRepositoryTest extends DatabaseTestCase
         );
     }
 
+    public function testTheAssociationYearWindowEndsWhereTheNextYearStarts(): void
+    {
+        $meeting = $this->build->meeting();
+        $member = $this->build->member();
+
+        // July 1st is the association-year boundary: the day a new board takes office. An
+        // installation on that day belongs to the year starting there and to no earlier year.
+        $this->build->installBoard(
+            $meeting,
+            $member,
+            date: '2024-07-01',
+        );
+
+        self::assertContains(
+            $member->lidnr,
+            $this->repository->findMembersOfAssociationYear(2024),
+        );
+        self::assertNotContains(
+            $member->lidnr,
+            $this->repository->findMembersOfAssociationYear(2023),
+        );
+    }
+
     public function testThePageSizeIsApplied(): void
     {
         $page = iterator_to_array(

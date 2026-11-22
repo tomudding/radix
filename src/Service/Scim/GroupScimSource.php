@@ -19,4 +19,20 @@ final readonly class GroupScimSource
         public array $memberRemoteIds = [],
     ) {
     }
+
+    /**
+     * The source of a resolved group, with its members as remote ids.
+     *
+     * @param list<string> $memberRemoteIds
+     */
+    public static function from(
+        ResolvedScimGroup $group,
+        array $memberRemoteIds,
+    ): self {
+        return new self(
+            displayName: $group->displayName,
+            externalId: $group->externalId,
+            memberRemoteIds: $memberRemoteIds,
+        );
+    }
 }

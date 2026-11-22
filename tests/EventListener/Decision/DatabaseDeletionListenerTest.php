@@ -11,10 +11,18 @@ use App\Entity\Database\MailingListMember;
 use App\Entity\Database\Meeting;
 use App\Entity\Database\Member;
 use App\EventListener\Decision\DatabaseDeletionListener;
+use App\Message\Scim\SyncUserMessage;
+use App\Repository\Decision\BoardMemberRepository;
+use App\Repository\Decision\KeyholderRepository;
+use App\Repository\Decision\MemberRepository;
+use App\Repository\Decision\OrganMemberRepository;
+use App\Repository\Decision\OrganRepository;
 use App\Service\Decision\MeetingService;
 use App\Service\Decision\MemberService;
 use App\Service\Decision\MiscService;
 use App\Service\Decision\ProjectionState;
+use App\Service\Scim\ScimGroupResolver;
+use App\Service\Scim\ScimSyncDispatcher;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\Event\PreRemoveEventArgs;
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
@@ -22,6 +30,8 @@ use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
 use stdClass;
+use Symfony\Component\Messenger\Envelope;
+use Symfony\Component\Messenger\MessageBusInterface;
 
 /**
  * A ledger record is removed from the projection before deletion, while its relations are still readable.
@@ -39,6 +49,10 @@ final class DatabaseDeletionListenerTest extends TestCase
 
     private EntityManagerInterface&MockObject $emWeb;
 
+    private MessageBusInterface&MockObject $messageBus;
+
+    private ScimSyncDispatcher $scimSync;
+
     private bool $expectsFlush = true;
 
     protected function setUp(): void
@@ -48,6 +62,19 @@ final class DatabaseDeletionListenerTest extends TestCase
         $this->memberService = $this->createMock(MemberService::class);
         $this->miscService = $this->createMock(MiscService::class);
         $this->emWeb = $this->createMock(EntityManagerInterface::class);
+        $this->messageBus = $this->createMock(MessageBusInterface::class);
+        $this->scimSync = new ScimSyncDispatcher(
+            $this->messageBus,
+            $this->createMock(MemberRepository::class),
+            new ScimGroupResolver(
+                $this->createMock(OrganRepository::class),
+                $this->createMock(OrganMemberRepository::class),
+                $this->createMock(BoardMemberRepository::class),
+                $this->createMock(MemberRepository::class),
+                $this->createMock(KeyholderRepository::class),
+            ),
+            true,
+        );
     }
 
     public function testAnAddressIsRemovedFromTheProjection(): void
@@ -59,9 +86,28 @@ final class DatabaseDeletionListenerTest extends TestCase
 
     public function testAMemberIsRemovedFromTheProjection(): void
     {
+        $member = $this->entity(Member::class);
+        $member->lidnr = 8000;
+
         $this->memberService->expects(self::once())->method('deleteMember');
 
-        $this->remove($this->entity(Member::class));
+        $lidnrs = [];
+        $this->messageBus
+            ->method('dispatch')
+            ->willReturnCallback(static function (object $message) use (&$lidnrs): Envelope {
+                if ($message instanceof SyncUserMessage) {
+                    $lidnrs[] = $message->getLidnr();
+                }
+
+                return new Envelope($message);
+            });
+
+        $this->remove($member);
+
+        self::assertSame(
+            [8000],
+            $lidnrs,
+        );
     }
 
     /**
@@ -109,6 +155,7 @@ final class DatabaseDeletionListenerTest extends TestCase
         $this->state->disable();
 
         $this->memberService->expects(self::never())->method('deleteMember');
+        $this->messageBus->expects(self::never())->method('dispatch');
 
         $this->remove($this->entity(Member::class));
     }
@@ -128,6 +175,7 @@ final class DatabaseDeletionListenerTest extends TestCase
             $this->memberService,
             $this->miscService,
             $this->emWeb,
+            $this->scimSync,
         );
     }
 

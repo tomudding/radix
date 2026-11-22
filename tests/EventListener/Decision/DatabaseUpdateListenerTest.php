@@ -12,13 +12,23 @@ use App\Entity\Database\MailingListMember;
 use App\Entity\Database\Meeting;
 use App\Entity\Database\Member;
 use App\Entity\Database\SubDecision\Abrogation as LedgerSubDecision;
+use App\Entity\Database\SubDecision\Foundation;
 use App\Entity\Decision\SubDecision\Abrogation as ProjectionSubDecision;
 use App\EventListener\Decision\DatabaseUpdateListener;
+use App\Message\Scim\SyncGroupMessage;
+use App\Message\Scim\SyncUserMessage;
+use App\Repository\Decision\BoardMemberRepository;
+use App\Repository\Decision\KeyholderRepository;
+use App\Repository\Decision\MemberRepository;
+use App\Repository\Decision\OrganMemberRepository;
+use App\Repository\Decision\OrganRepository;
 use App\Service\Decision\MeetingService;
 use App\Service\Decision\MemberService;
 use App\Service\Decision\MiscService;
 use App\Service\Decision\ProjectionState;
 use App\Service\Decision\SubDecisionService;
+use App\Service\Scim\ScimGroupResolver;
+use App\Service\Scim\ScimSyncDispatcher;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\Event\PostPersistEventArgs;
 use Doctrine\ORM\Event\PostUpdateEventArgs;
@@ -26,6 +36,8 @@ use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use stdClass;
+use Symfony\Component\Messenger\Envelope;
+use Symfony\Component\Messenger\MessageBusInterface;
 
 /**
  * The projection is derived state, written in the same request as the ledger. The listener stops the recursion that
@@ -46,6 +58,10 @@ final class DatabaseUpdateListenerTest extends TestCase
 
     private EntityManagerInterface&MockObject $emWeb;
 
+    private MessageBusInterface&MockObject $messageBus;
+
+    private ScimSyncDispatcher $scimSync;
+
     protected function setUp(): void
     {
         $this->state = new ProjectionState();
@@ -54,6 +70,19 @@ final class DatabaseUpdateListenerTest extends TestCase
         $this->miscService = $this->createMock(MiscService::class);
         $this->subDecisionService = $this->createMock(SubDecisionService::class);
         $this->emWeb = $this->createMock(EntityManagerInterface::class);
+        $this->messageBus = $this->createMock(MessageBusInterface::class);
+        $this->scimSync = new ScimSyncDispatcher(
+            $this->messageBus,
+            $this->createMock(MemberRepository::class),
+            new ScimGroupResolver(
+                $this->createMock(OrganRepository::class),
+                $this->createMock(OrganMemberRepository::class),
+                $this->createMock(BoardMemberRepository::class),
+                $this->createMock(MemberRepository::class),
+                $this->createMock(KeyholderRepository::class),
+            ),
+            true,
+        );
     }
 
     public function testAnAddressIsProjected(): void
@@ -65,9 +94,27 @@ final class DatabaseUpdateListenerTest extends TestCase
 
     public function testAMemberIsProjected(): void
     {
-        $this->memberService->expects(self::once())->method('generateMember');
+        $member = $this->entity(Member::class);
+        $member->lidnr = 8000;
 
-        $this->persist($this->entity(Member::class));
+        $this->memberService->expects(self::once())->method('generateMember');
+        $lidnrs = [];
+        $this->messageBus->method('dispatch')->willReturnCallback(
+            static function (object $message) use (&$lidnrs): Envelope {
+                if ($message instanceof SyncUserMessage) {
+                    $lidnrs[] = $message->getLidnr();
+                }
+
+                return new Envelope($message);
+            },
+        );
+
+        $this->persist($member);
+
+        self::assertSame(
+            [8000],
+            $lidnrs,
+        );
     }
 
     public function testAMeetingIsProjected(): void
@@ -95,14 +142,37 @@ final class DatabaseUpdateListenerTest extends TestCase
         $subDecision = new LedgerSubDecision();
         $subDecision->setDecision($decision);
 
+        $foundation = self::createStub(Foundation::class);
+        $foundation->method('getMeetingType')->willReturn(MeetingTypes::BV);
+        $foundation->method('getMeetingNumber')->willReturn(1);
+        $foundation->method('getDecisionPoint')->willReturn(1);
+        $foundation->method('getDecisionNumber')->willReturn(1);
+        $foundation->sequence = 1;
+        $subDecision->foundation = $foundation;
+
         $projection = self::createStub(ProjectionSubDecision::class);
 
         $this->meetingService->method('generateSubDecision')->willReturn($projection);
         $this->subDecisionService->expects(self::once())->method('generateRelated')->with($projection);
         $this->emWeb->expects(self::once())->method('persist')->with($projection);
         $this->meetingService->expects(self::once())->method('refreshDecisionContent')->with($decision);
+        $bodyHashes = [];
+        $this->messageBus->method('dispatch')->willReturnCallback(
+            static function (object $message) use (&$bodyHashes): Envelope {
+                if ($message instanceof SyncGroupMessage) {
+                    $bodyHashes[] = $message->getLocalId();
+                }
+
+                return new Envelope($message);
+            },
+        );
 
         $this->persist($subDecision);
+
+        self::assertSame(
+            ['BV-1.1.1.1'],
+            $bodyHashes,
+        );
     }
 
     public function testAMailingListIsProjected(): void
@@ -149,6 +219,7 @@ final class DatabaseUpdateListenerTest extends TestCase
         $this->state->disable();
 
         $this->memberService->expects(self::never())->method('generateMember');
+        $this->messageBus->expects(self::never())->method('dispatch');
 
         $this->persist($this->entity(Member::class));
     }
@@ -162,19 +233,38 @@ final class DatabaseUpdateListenerTest extends TestCase
         $this->state->beginProjecting();
 
         $this->emWeb->expects(self::never())->method('flush');
+        $this->messageBus->expects(self::never())->method('dispatch');
 
         $this->persist($this->entity(Member::class));
     }
 
     public function testAnUpdateIsProjectedLikeAPersist(): void
     {
+        $member = $this->entity(Member::class);
+        $member->lidnr = 8000;
+
         $this->memberService->expects(self::once())->method('generateMember');
+        $lidnrs = [];
+        $this->messageBus->method('dispatch')->willReturnCallback(
+            static function (object $message) use (&$lidnrs): Envelope {
+                if ($message instanceof SyncUserMessage) {
+                    $lidnrs[] = $message->getLidnr();
+                }
+
+                return new Envelope($message);
+            },
+        );
 
         $listener = $this->listener();
         $listener->postUpdate(new PostUpdateEventArgs(
-            $this->entity(Member::class),
+            $member,
             $this->emWeb,
         ));
+
+        self::assertSame(
+            [8000],
+            $lidnrs,
+        );
     }
 
     private function persist(object $entity): void
@@ -191,6 +281,7 @@ final class DatabaseUpdateListenerTest extends TestCase
             $this->miscService,
             $this->subDecisionService,
             $this->emWeb,
+            $this->scimSync,
         );
     }
 
