@@ -7,6 +7,7 @@ namespace App\Service\Scim;
 use App\Entity\Decision\AssociationYear;
 
 use function sprintf;
+use function str_starts_with;
 use function ucfirst;
 
 /**
@@ -22,10 +23,42 @@ final readonly class ScimGroupKey
 {
     public const int FOUNDING_FIRST_YEAR = 1981;
 
+    /**
+     * The external-id prefixes every group the sync creates carries, mirroring the factories
+     * below. A group outside them is not ours, however its name reads.
+     */
+    public const array EXTERNAL_ID_PREFIXES = [
+        'BODY:',
+        'board:',
+        'STATUS:',
+        'MEMBER:',
+    ];
+
     private function __construct(
         public string $displayName,
         public string $externalId,
     ) {
+    }
+
+    /**
+     * Whether an external identifier names a group the sync creates. The commands use it to
+     * tell the sync's own objects from the source's; nothing else may be deleted or adopted on
+     * the strength of a name.
+     */
+    public static function isOurs(string $externalId): bool
+    {
+        foreach (self::EXTERNAL_ID_PREFIXES as $prefix) {
+            if (
+                str_starts_with(
+                    $externalId,
+                    $prefix,
+                )
+            ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

@@ -69,6 +69,28 @@ class ScimRemoteLinkRepository extends ServiceEntityRepository
     }
 
     /**
+     * Clears the recorded payload hash and flushes. The hash records the payload the last sync
+     * left on the source; when the source changed what was last synced, the hash no longer
+     * describes the source, and clearing it lets the dispatched sync take the push path instead
+     * of the unchanged-hash skip.
+     *
+     * @param list<ScimRemoteLink> $links
+     */
+    public function invalidatePayloadHash(array $links): void
+    {
+        if ([] === $links) {
+            return;
+        }
+
+        $entityManager = $this->getEntityManager();
+        foreach ($links as $link) {
+            $link->payloadHash = null;
+        }
+
+        $entityManager->flush();
+    }
+
+    /**
      * The remote identifiers of the given members in one query, so a group handler does not pay a
      * lookup per member.
      *
