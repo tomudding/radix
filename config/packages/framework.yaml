@@ -54,6 +54,13 @@ framework:
                     key: '%env(GOOGLE_API_KEY)%'
                 timeout: 5
                 max_duration: 15
+            # The SCIM source radix pushes to. Every request is bounded: a source that accepts
+            # the connection and trickles bytes must not hold a sync consumer or a CLI run
+            # indefinitely.
+            scim.client:
+                scope: true
+                timeout: 10
+                max_duration: 30
 
 when@test:
     framework:
