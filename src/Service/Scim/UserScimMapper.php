@@ -41,6 +41,19 @@ final readonly class UserScimMapper
         );
     }
 
+    /**
+     * The payload a member who is no longer in the register is left with: the account is
+     * deactivated, never deleted, so a link can be kept and a later re-creation adopts it.
+     */
+    public function deactivated(int $lidnr): ScimUser
+    {
+        return new ScimUser(
+            userName: self::userNameFor($lidnr),
+            externalId: (string) $lidnr,
+            active: false,
+        );
+    }
+
     public function map(UserScimSource $source): ScimUser
     {
         // Two addresses: the alias is primary because the legacy systems look members up by it,

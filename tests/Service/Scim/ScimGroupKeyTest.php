@@ -5,9 +5,12 @@ declare(strict_types=1);
 namespace App\Tests\Service\Scim;
 
 use App\Entity\Database\Enums\BoardFunctions;
+use App\Entity\Database\Enums\InstallationFunctions;
 use App\Entity\Decision\AssociationYear;
 use App\Service\Scim\ScimGroupKey;
 use PHPUnit\Framework\TestCase;
+
+use function sprintf;
 
 /**
  * The exact group names the consumers are provisioned with. These are the legacy names other
@@ -67,6 +70,41 @@ final class ScimGroupKeyTest extends TestCase
                 'ALV-5.2.3.1',
                 1990,
             )->externalId,
+        );
+    }
+
+    public function testABodyFunctionUsesTheEnglishNameAndDutchValue(): void
+    {
+        $key = ScimGroupKey::bodyFunction(
+            'SKB',
+            'ALV-5.2.3.1',
+            InstallationFunctions::Chair,
+        );
+
+        self::assertSame(
+            'BODY_SKB_Chair',
+            $key->displayName,
+        );
+        self::assertSame(
+            'BODY:ALV-5.2.3.1:Voorzitter',
+            $key->externalId,
+        );
+    }
+
+    public function testAnInactiveBodyIsASeparateDrop(): void
+    {
+        $key = ScimGroupKey::inactiveBody(
+            'SKB',
+            'ALV-5.2.3.1',
+        );
+
+        self::assertSame(
+            'BODY_SKB_Inactive',
+            $key->displayName,
+        );
+        self::assertSame(
+            'BODY:ALV-5.2.3.1:inactive',
+            $key->externalId,
         );
     }
 
@@ -165,6 +203,61 @@ final class ScimGroupKeyTest extends TestCase
         self::assertSame(
             'board:treasurer:plus',
             $key->externalId,
+        );
+    }
+
+    public function testEveryFactoryProducesAnOursExternalId(): void
+    {
+        // The prefix list and the factories must not diverge: the commands delete or adopt by
+        // the prefix, so a factory outside it would leave an object the sync never cleans up.
+        $keys = [
+            ScimGroupKey::activeBody(
+                'SKB',
+                'ALV-5.2.3.1',
+            ),
+            ScimGroupKey::abrogatedBody(
+                'SKB',
+                'ALV-5.2.3.1',
+                2020,
+            ),
+            ScimGroupKey::inactiveBody(
+                'SKB',
+                'ALV-5.2.3.1',
+            ),
+            ScimGroupKey::bodyFunction(
+                'SKB',
+                'ALV-5.2.3.1',
+                InstallationFunctions::Chair,
+            ),
+            ScimGroupKey::boardYear(
+                AssociationYear::fromYear(2025),
+            ),
+            ScimGroupKey::currentBoard(),
+            ScimGroupKey::recentBoards(),
+            ScimGroupKey::boardFunction(
+                BoardFunctions::Secretary,
+            ),
+            ScimGroupKey::status('ordinary'),
+            ScimGroupKey::formalMembers(),
+            ScimGroupKey::graduates(),
+            ScimGroupKey::keyholders(),
+        ];
+
+        foreach ($keys as $key) {
+            self::assertTrue(
+                ScimGroupKey::isOurs($key->externalId),
+                sprintf(
+                    '%s is not recognised as ours.',
+                    $key->externalId,
+                ),
+            );
+        }
+
+        self::assertFalse(
+            ScimGroupKey::isOurs('akadmin'),
+        );
+        self::assertFalse(
+            ScimGroupKey::isOurs(''),
         );
     }
 }
