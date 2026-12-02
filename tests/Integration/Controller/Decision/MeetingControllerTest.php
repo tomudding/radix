@@ -97,6 +97,42 @@ final class MeetingControllerTest extends DatabaseTestCase
         );
     }
 
+    public function testTheMeetingPageShowsDocumentTagsAndDiscussionLinks(): void
+    {
+        $this->authenticateMember();
+        $request = $this->pushRequest();
+        $meeting = self::getContainer()->get(MeetingRepository::class)->findUpcomingALVs()[0];
+        self::assertInstanceOf(
+            Meeting::class,
+            $meeting,
+        );
+
+        $response = $this->controller()->view(
+            $request,
+            'gmm',
+            $meeting->number,
+        );
+
+        self::assertSame(
+            Response::HTTP_OK,
+            $response->getStatusCode(),
+        );
+
+        $content = (string) $response->getContent();
+        self::assertStringContainsString(
+            'Open for discussion',
+            $content,
+        );
+        self::assertStringContainsString(
+            '/documents/',
+            $content,
+        );
+        self::assertStringContainsString(
+            '/discussion',
+            $content,
+        );
+    }
+
     public function testAMeetingThatDoesNotExistIsNotFound(): void
     {
         $this->authenticateMember();

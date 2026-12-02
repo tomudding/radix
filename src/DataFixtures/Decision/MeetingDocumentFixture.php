@@ -6,8 +6,14 @@ namespace App\DataFixtures\Decision;
 
 use App\DataFixtures\User\UserFixture;
 use App\Entity\Application\Enums\StorageNamespace;
+use App\Entity\Decision\Enums\MeetingDocumentCommentReactionType;
+use App\Entity\Decision\Enums\MeetingDocumentCommentRemovalReason;
+use App\Entity\Decision\Enums\MeetingDocumentTag;
 use App\Entity\Decision\Meeting;
 use App\Entity\Decision\MeetingDocument;
+use App\Entity\Decision\MeetingDocumentComment;
+use App\Entity\Decision\MeetingDocumentCommentReaction;
+use App\Entity\Decision\MeetingDocumentSeries;
 use App\Entity\Decision\MeetingDocumentVersion;
 use App\Entity\Decision\MeetingPoint;
 use App\Entity\User\User;
@@ -83,7 +89,7 @@ class MeetingDocumentFixture extends Fixture implements DependentFixtureInterfac
             new DateTimeImmutable('-2 weeks'),
         );
 
-        // Carried over from the legacy flat model: no agenda point, no uploader, unknown upload date.
+        // Migrated from the legacy flat model: no agenda point, no uploader, unknown upload date.
         $legacyDocument = $this->createDocument(
             $manager,
             'meeting-gmm-complete',
@@ -106,6 +112,8 @@ class MeetingDocumentFixture extends Fixture implements DependentFixtureInterfac
             'Budget',
             0,
         );
+        $budget->addTag(MeetingDocumentTag::Information);
+        $budget->addTag(MeetingDocumentTag::Discussion);
         $this->createVersion(
             $manager,
             $budget,
@@ -121,12 +129,39 @@ class MeetingDocumentFixture extends Fixture implements DependentFixtureInterfac
             'Agenda',
             0,
         );
+        $upcomingAgenda->addTag(MeetingDocumentTag::Information);
+        $upcomingAgenda->addTag(MeetingDocumentTag::Discussion);
         $this->createVersion(
             $manager,
             $upcomingAgenda,
             'v1.0',
             $uploader,
             new DateTimeImmutable('-2 days'),
+        );
+
+        // The budget is added to the upcoming GMM for decision, with the same thread and the same file.
+        $upcomingBudget = $this->createDocument(
+            $manager,
+            'meeting-gmm-upcoming',
+            'meeting-gmm-upcoming-point-3',
+            'Budget',
+            0,
+            $budget->series,
+        );
+        $upcomingBudget->addTag(MeetingDocumentTag::Decision);
+        $upcomingBudget->setSourceDocument($budget);
+        $this->createVersion(
+            $manager,
+            $upcomingBudget,
+            'v2.1',
+            $uploader,
+            new DateTimeImmutable('-1 week'),
+        );
+
+        $this->seedDiscussion(
+            $manager,
+            $budget,
+            $uploader,
         );
         // Additional documents for focus view demonstration
         $financialReport = $this->createDocument(
@@ -195,8 +230,15 @@ class MeetingDocumentFixture extends Fixture implements DependentFixtureInterfac
         ?string $pointReference,
         string $name,
         int $position,
+        ?MeetingDocumentSeries $series = null,
     ): MeetingDocument {
+        if (null === $series) {
+            $series = new MeetingDocumentSeries();
+            $manager->persist($series);
+        }
+
         $document = new MeetingDocument();
+        $document->setSeries($series);
         $document->setMeeting($this->getReference(
             $meetingReference,
             Meeting::class,
@@ -240,6 +282,77 @@ class MeetingDocumentFixture extends Fixture implements DependentFixtureInterfac
 
         $manager->persist($version);
         $manager->flush();
+    }
+
+    private function seedDiscussion(
+        ObjectManager $manager,
+        MeetingDocument $document,
+        User $boardUser,
+    ): void {
+        $otherUser = $this->getReference(
+            'user-8001',
+            User::class,
+        );
+
+        $question = $this->createComment(
+            $manager,
+            $document,
+            $otherUser,
+            'How does this budget cover the planned committee activities?',
+        );
+        $answer = $this->createComment(
+            $manager,
+            $document,
+            $boardUser,
+            'The activity budget is on the following page; we can explain it at the meeting.',
+            $question,
+        );
+        $removed = $this->createComment(
+            $manager,
+            $document,
+            $otherUser,
+            'This comment is kept as an example of a board removal.',
+        );
+        $removed->removeByBoard(
+            $boardUser,
+            MeetingDocumentCommentRemovalReason::Unnecessary,
+            null,
+        );
+
+        $agree = new MeetingDocumentCommentReaction();
+        $agree->member = $boardUser->member;
+        $agree->type = MeetingDocumentCommentReactionType::Agree;
+        $answer->addReaction($agree);
+        $manager->persist($agree);
+
+        $disagree = new MeetingDocumentCommentReaction();
+        $disagree->member = $otherUser->member;
+        $disagree->type = MeetingDocumentCommentReactionType::Disagree;
+        $question->addReaction($disagree);
+        $manager->persist($disagree);
+
+        $manager->flush();
+    }
+
+    private function createComment(
+        ObjectManager $manager,
+        MeetingDocument $document,
+        User $author,
+        string $body,
+        ?MeetingDocumentComment $parent = null,
+    ): MeetingDocumentComment {
+        $comment = new MeetingDocumentComment();
+        $comment->setSeries($document->series);
+        $comment->setAuthor($author->member);
+        $comment->authorName = $author->getDisplayName();
+        $comment->documentName = $document->name;
+        $comment->body = $body;
+        $comment->setPostedUnder($document);
+        $comment->setParent($parent);
+
+        $manager->persist($comment);
+
+        return $comment;
     }
 
     /**

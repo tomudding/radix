@@ -22,6 +22,8 @@ final readonly class MeetingView
      * @param list<DecisionListEntry>         $decisionEntries       all decisions, in point and number order
      * @param list<Decision>                  $unmatchedDecisions    decisions whose point matches no agenda point
      * @param list<MeetingReferenceSelection> $references
+     * @param array<int, int>                 $documentCommentCounts comments per meeting's document appearance
+     * @param array<int, bool>                $discussionOpen        whether the discussion is writable, per document id
      */
     public function __construct(
         public Meeting $meeting,
@@ -34,6 +36,8 @@ final readonly class MeetingView
         public ?MeetingMinutes $minutes,
         public ?MeetingLocalDetails $localDetails,
         public int $documentCount,
+        public array $documentCommentCounts,
+        public array $discussionOpen,
     ) {
     }
 }

@@ -7,6 +7,7 @@ namespace App\Tests\Integration\Service\Decision;
 use App\Entity\Database\Enums\MeetingTypes;
 use App\Entity\Decision\Meeting;
 use App\Entity\Decision\MeetingDocument;
+use App\Entity\Decision\MeetingDocumentComment;
 use App\Entity\Decision\MeetingMinutes;
 use App\Entity\Decision\MeetingReferenceSelection;
 use App\Service\Decision\MeetingPointDecisionMatcher;
@@ -40,6 +41,7 @@ final class MeetingQueryServiceTest extends DatabaseTestCase
         $this->queryService = new MeetingQueryService(
             $this->entityManager->getRepository(Meeting::class),
             $this->entityManager->getRepository(MeetingDocument::class),
+            $this->entityManager->getRepository(MeetingDocumentComment::class),
             $this->entityManager->getRepository(MeetingReferenceSelection::class),
             new MeetingPointDecisionMatcher(),
         );
