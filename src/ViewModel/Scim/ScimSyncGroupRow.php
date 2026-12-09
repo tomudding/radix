@@ -7,10 +7,10 @@ namespace App\ViewModel\Scim;
 use DateTimeImmutable;
 
 /**
- * One association-wide local-only drop as the sync page shows it, read-only: the name the sync
- * pushes and the SCIM state of its row, which is null until the first push gives the group one.
+ * One association-wide derived group as the sync page shows it, read-only: the name the sync
+ * pushes and the SCIM state of its row, null until the first push.
  */
-final readonly class ScimSyncDrop
+final readonly class ScimSyncGroupRow
 {
     public function __construct(
         public string $displayName,

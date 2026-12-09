@@ -40,7 +40,7 @@ use function sprintf;
 /**
  * Brings the SCIM source in line with the local state, unconditionally: every projected member
  * and every group is pushed, which is idempotent and repairs whatever a register write never
- * touched and whatever the source changed out of band. The nightly run sits an hour after
+ * touched and whatever the source changed out of band. It is scheduled an hour after
  * `app:decision:generate`, whose rebuild rewrites the projection.
  *
  * Deactivation of members the register no longer holds happens here, from the source's own
@@ -200,7 +200,7 @@ final class ReconcileCommand extends Command
 
     /**
      * Dispatches the account sync of every projected member. The handler pushes unconditionally:
-     * a POST adopts by user name, a PUT updates the object the member's SCIM id names.
+     * a POST adopts by user name, a PUT updates the object with the member's SCIM id.
      */
     private function pushUsers(bool $dryRun): int
     {
@@ -219,10 +219,10 @@ final class ReconcileCommand extends Command
     /**
      * Deactivates the accounts of members the register no longer holds, from the source's own
      * listing: the user name follows the sync scheme, the membership number is not in the
-     * register, and the listed account is still active. An account that is already inactive is a
-     * parked account of a gone member and is reported as an orphan instead, never patched again.
+     * register, and the listed account is still active. An account that is already inactive
+     * needs no patch: it is reported as an orphan instead.
      *
-     * @return array{0: int, 1: list<string>} the deactivated count and the parked account names
+     * @return array{0: int, 1: list<string>} the deactivated count and the orphaned account names
      */
     private function reconcileUsers(
         bool $dryRun,
@@ -268,7 +268,7 @@ final class ReconcileCommand extends Command
             }
 
             $output->writeln(sprintf(
-                '    account %s: the member is gone from the register; the account is deactivated',
+                '    account %s: the member is no longer in the register; the account is deactivated',
                 (string) $user->userName,
             ));
             if ($dryRun) {
@@ -318,10 +318,10 @@ final class ReconcileCommand extends Command
     }
 
     /**
-     * Dispatches the sync of every group: the local-only drops the projection has and the custom
-     * groups the group table holds. The handler pushes unconditionally, creates a missing local-
-     * only row on the first push, and adopts whatever the source still manages for the group's
-     * identifier.
+     * Dispatches the sync of every group: the derived groups the projection has and the custom
+     * groups the group table stores. The handler pushes unconditionally, creates a missing
+     * derived-group row on the first push, and adopts whatever the source still manages for the
+     * group's identifier.
      */
     private function pushGroups(bool $dryRun): int
     {
@@ -340,8 +340,9 @@ final class ReconcileCommand extends Command
 
     /**
      * Reports the remote groups that are ours by identifier but belong to no local group: a
-     * custom group deleted through the administration, or a drop whose row no longer resolves.
-     * They are left untouched — a SCIM DELETE removes the underlying Authentik object, and group
+     * custom group deleted through the administration, or a derived group whose source key no
+     * longer resolves.
+     * They are left untouched: a SCIM DELETE removes the underlying Authentik object, and group
      * correlation is tenant-wide, so a delete can destroy a group radix does not own.
      *
      * @return list<string> the orphaned external identifiers
@@ -359,7 +360,7 @@ final class ReconcileCommand extends Command
         }
 
         foreach ($this->groupRepository->findAll() as $group) {
-            if ($group->localOnly) {
+            if ($group->derived) {
                 continue;
             }
 
@@ -389,8 +390,8 @@ final class ReconcileCommand extends Command
     }
 
     /**
-     * The source keys of every local-only group the projection has and every custom group the
-     * group table holds, without duplicates.
+     * The source keys of every derived group the projection has and every custom group the
+     * group table stores, without duplicates.
      *
      * @return list<string>
      */

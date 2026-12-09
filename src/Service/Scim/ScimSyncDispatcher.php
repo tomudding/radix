@@ -29,13 +29,13 @@ use Symfony\Component\Messenger\MessageBusInterface;
  * request from the sync page. Every handler re-reads the state itself, so only identifiers
  * travel: a member's lidnr, or a group's source key.
  *
- * A body write dispatches the body group and the function group of the seat it changes; a board
- * write dispatches the board drops the change lands in, including the function drop of the
- * member it names; a key grant or withdrawal dispatches the fixed keyholders group. Individual
- * per-year board groups are left to the reconciliation, which enumerates every year; a dispatch
- * only needs the current and recent drops to stay current. The administrator's requests reuse
- * the same messages: a per-object sync for one body or member, or the full sweep that dispatches
- * every member and group the projection and the group table have.
+ * A body write dispatches the body group and the function group of the function it changes; a
+ * board write dispatches the board groups the change affects, including the function group of
+ * the member it names; a key grant or withdrawal dispatches the fixed keyholders group.
+ * Individual per-year board groups are left to the reconciliation, which enumerates every year;
+ * a dispatch only needs the current and recent groups to stay current. The administrator's
+ * requests reuse the same messages: a per-object sync for one body or member, or the full sweep
+ * that dispatches every member and group the projection and the group table have.
  */
 final readonly class ScimSyncDispatcher
 {
@@ -64,8 +64,9 @@ final readonly class ScimSyncDispatcher
      * A member has been removed from the register.
      *
      * The account itself is left to the nightly reconciliation, which deactivates it from the
-     * source's own listing; the groups the member was in are passed in, read while the
-     * projection still held them, and synced again so the member drops out of them at once.
+     * source's own listing. The groups the member was in are passed in, read before the
+     * deletion removes the member from the projection, and are synced again so the member is
+     * removed from them at once.
      *
      * @param list<string> $refs
      */
@@ -130,7 +131,8 @@ final readonly class ScimSyncDispatcher
             $this->messageBus->dispatch(new SyncGroupMessage($sourceKey));
         }
 
-        // A key grant changes who holds a key, so the fixed keyholders group is dispatched too.
+        // A key grant or withdrawal changes the keyholders, so the fixed keyholders group is
+        // dispatched too.
         if (
             $subDecision instanceof KeyGranting
             || $subDecision instanceof KeyWithdrawal
@@ -159,10 +161,10 @@ final readonly class ScimSyncDispatcher
     }
 
     /**
-     * The board function drops a subdecision's projection changes. An installation puts its
-     * member into the function's current group; a release moves them into the released-but-
+     * The board function groups a subdecision's projection changes. An installation puts its
+     * member into the function's current group; a release moves them to the released-but-
      * undischarged group; a discharge empties both. An annulment names no installation, so its
-     * function drops are left to the reconciliation.
+     * function groups are left to the reconciliation.
      *
      * @return list<string>
      */
@@ -194,9 +196,10 @@ final readonly class ScimSyncDispatcher
     }
 
     /**
-     * The body function groups a subdecision's projection changes. An inactive seat is dispatched
-     * as the body's inactive group; every other function has a group of its own. An annulment
-     * names no installation, so its function groups come from its target's subdecisions.
+     * The body function groups a subdecision's projection changes. The InactiveMember function
+     * is dispatched as the body's inactive group; every other function has a group of its own.
+     * An annulment names no installation, so its function groups come from its target's
+     * subdecisions.
      *
      * @return list<array{hash: string, function: InstallationFunctions}>
      */
@@ -240,7 +243,7 @@ final readonly class ScimSyncDispatcher
     }
 
     /**
-     * Syncs one body and every group it owns, by its foundation hash — the same identifier a body
+     * Syncs one body and every group it owns, by its foundation hash, the same identifier a body
      * write dispatches.
      */
     public function syncBody(string $foundationHash): void
@@ -255,9 +258,9 @@ final readonly class ScimSyncDispatcher
     }
 
     /**
-     * The full sweep an administrator asks for: every member, every local-only group the
-     * projection has, and every custom group the group table holds. Every push is unconditional,
-     * so the sweep repairs whatever a register write never touched.
+     * The full sweep an administrator asks for: every member, every derived group the projection
+     * has, and every custom group the group table stores. Every push is unconditional, so the
+     * sweep repairs whatever a register write never touched.
      */
     public function syncAll(): void
     {

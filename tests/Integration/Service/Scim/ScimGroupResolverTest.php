@@ -27,12 +27,12 @@ use function array_values;
 use function range;
 
 /**
- * The resolver turns a group reference into the name, identifier and membership the projection
- * holds. The board and status drops are the newest kinds, so each is pinned against the seed.
+ * The resolver turns a group source key into the name, identifier and membership the projection
+ * has. The board and status groups are the newest kinds, so each is pinned against the seed.
  */
 final class ScimGroupResolverTest extends DatabaseTestCase
 {
-    public function testItResolvesTheCurrentBoardDropToTheServingBoard(): void
+    public function testItResolvesTheCurrentBoardGroupToTheServingBoard(): void
     {
         $group = self::getContainer()->get(ScimGroupResolver::class)
             ->resolve(
@@ -49,7 +49,7 @@ final class ScimGroupResolverTest extends DatabaseTestCase
             $group->externalId,
         );
 
-        // The drop holds the members the register counts as on the board today: a released board
+        // The group has the members the register counts as on the board today: a released board
         // leaves it on its release date, not at the later discharge.
         $expected = array_values(array_map(
             static fn (BoardMember $boardMember): int => $boardMember->member->lidnr,
@@ -64,7 +64,7 @@ final class ScimGroupResolverTest extends DatabaseTestCase
         );
     }
 
-    public function testItResolvesTheRecentBoardsDropAsTheUnionOfSixYears(): void
+    public function testItResolvesTheRecentBoardsGroupAsTheUnionOfSixYears(): void
     {
         $group = self::getContainer()->get(ScimGroupResolver::class)
             ->resolve(
@@ -83,7 +83,7 @@ final class ScimGroupResolverTest extends DatabaseTestCase
         );
     }
 
-    public function testItResolvesTheGraduatesStatusDrop(): void
+    public function testItResolvesTheGraduatesStatusGroup(): void
     {
         $group = self::getContainer()->get(ScimGroupResolver::class)
             ->resolve(
@@ -101,7 +101,7 @@ final class ScimGroupResolverTest extends DatabaseTestCase
         );
     }
 
-    public function testItResolvesABoardFunctionDropToTheServingMember(): void
+    public function testItResolvesABoardFunctionGroupToTheServingMember(): void
     {
         $group = self::getContainer()->get(ScimGroupResolver::class)
             ->resolve(
@@ -124,7 +124,7 @@ final class ScimGroupResolverTest extends DatabaseTestCase
         );
     }
 
-    public function testItResolvesTheReleasedButUndischargedDrop(): void
+    public function testItResolvesTheReleasedButUndischargedGroup(): void
     {
         $group = self::getContainer()->get(ScimGroupResolver::class)
             ->resolve(
@@ -141,14 +141,14 @@ final class ScimGroupResolverTest extends DatabaseTestCase
             $group->externalId,
         );
         // The seed's previous board is released but not discharged; its secretary, the second
-        // seat of that term, sits in the Plus drop rather than the current one.
+        // seat of that term, is in the Plus group rather than the current one.
         self::assertSame(
             [8055],
             $group->memberLidnrs,
         );
     }
 
-    public function testItResolvesTheKeyholdersStatusDropToTheCurrentGrants(): void
+    public function testItResolvesTheKeyholdersStatusGroupToTheCurrentGrants(): void
     {
         $group = self::getContainer()->get(ScimGroupResolver::class)
             ->resolve(
@@ -165,7 +165,7 @@ final class ScimGroupResolverTest extends DatabaseTestCase
             $group->externalId,
         );
 
-        // The seed grants one current key and withdraws the other; the group holds the member of
+        // The seed grants one current key and withdraws the other; the group has the member of
         // the grant that is still valid.
         $currentLidnrs = array_values(array_map(
             static fn (Keyholder $keyholder): int => $keyholder->member->lidnr,
@@ -180,7 +180,7 @@ final class ScimGroupResolverTest extends DatabaseTestCase
         );
     }
 
-    public function testItResolvesABodyFunctionDropToTheCurrentOfficeholders(): void
+    public function testItResolvesABodyFunctionGroupToTheCurrentOfficeholders(): void
     {
         $chair = null;
         foreach (self::getContainer()->get(OrganMemberRepository::class)->findAll() as $organMember) {
@@ -283,7 +283,7 @@ final class ScimGroupResolverTest extends DatabaseTestCase
         );
     }
 
-    public function testTheInactiveFraternitySeatIsSeparateFromTheActiveBody(): void
+    public function testTheInactiveFraternityGroupIsSeparateFromTheActiveBody(): void
     {
         $inactive = null;
         foreach (self::getContainer()->get(OrganMemberRepository::class)->findAll() as $organMember) {
@@ -299,7 +299,7 @@ final class ScimGroupResolverTest extends DatabaseTestCase
 
         self::assertNotNull(
             $inactive,
-            'The seed must have a current inactive fraternity seat.',
+            'The seed must have a current inactive fraternity member.',
         );
         $hash = $inactive->organ->foundation->getHash();
         $resolver = self::getContainer()->get(ScimGroupResolver::class);
@@ -336,7 +336,7 @@ final class ScimGroupResolverTest extends DatabaseTestCase
             'BOARD_Current',
         );
         self::assertNotNull($board);
-        self::assertTrue($board->localOnly);
+        self::assertTrue($board->derived);
         self::assertSame(
             ScimGroupResolver::BOARD_CURRENT,
             $board->boardMarker,
@@ -381,19 +381,19 @@ final class ScimGroupResolverTest extends DatabaseTestCase
 
         self::assertNotNull(
             $inactive,
-            'The seed must have a current inactive fraternity seat.',
+            'The seed must have a current inactive fraternity member.',
         );
-        $seat = $resolver->groupFor(
+        $inactiveGroup = $resolver->groupFor(
             $inactive->organ->foundation->getHash() . ScimGroupResolver::BODY_INACTIVE_SUFFIX,
             'BODY_X_Inactive',
         );
-        self::assertNotNull($seat);
-        self::assertTrue($seat->inactiveSeat);
+        self::assertNotNull($inactiveGroup);
+        self::assertTrue($inactiveGroup->inactiveSeat);
         self::assertSame(
             $inactive->organ->foundation->getHash(),
-            $seat->organ?->foundation->getHash(),
+            $inactiveGroup->organ?->foundation->getHash(),
         );
-        self::assertNull($seat->organFunction);
+        self::assertNull($inactiveGroup->organFunction);
 
         $function = $resolver->groupFor(
             ScimGroupResolver::bodyFunctionKey(
@@ -418,7 +418,7 @@ final class ScimGroupResolverTest extends DatabaseTestCase
         self::assertNull($resolver->groupFor('GROUP:17', 'Study group'));
     }
 
-    public function testTheEnumerationsCoverTheDropsTheSyncProduces(): void
+    public function testTheEnumerationsCoverTheGroupsTheSyncProduces(): void
     {
         $resolver = self::getContainer()->get(ScimGroupResolver::class);
 
@@ -452,7 +452,7 @@ final class ScimGroupResolverTest extends DatabaseTestCase
             self::assertNotContains(
                 $key,
                 $bodyKeys,
-                'An association-wide drop is not a body drop.',
+                'An association-wide group is not a body group.',
             );
         }
     }

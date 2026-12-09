@@ -14,8 +14,8 @@ use Symfony\Component\Console\Tester\CommandTester;
 
 /**
  * `app:scim:clear` deletes exactly the objects the sync's own scheme manages: the m-number
- * accounts and the groups with a radix external id. Everything else on the source — its admin,
- * the service account, a group outside the scheme — survives, and a production environment is
+ * accounts and the groups with a radix external id. Everything else on the source (its admin,
+ * the service account, a group outside the scheme) survives, and a production environment is
  * refused outright.
  */
 #[CoversClass(ClearCommand::class)]

@@ -24,13 +24,13 @@ use Doctrine\ORM\Mapping\UniqueConstraint;
 
 /**
  * A group the SCIM sync pushes to the source: one row per group, carrying the source's group
- * identifier and the last successful push, the state the old link table kept.
+ * identifier and the last successful push.
  *
- * A local-only group derives its membership from the register at push time: the source link says
- * which projection fact the membership comes from — a body's membership, one body function, one
- * association year's board, a fixed board drop, or a status — and nothing about its membership is
- * stored or editable. A custom group (GH-371) belongs to a body, stores its membership rows and
- * is managed by the body's keyholders.
+ * A derived group takes its membership from the register at push time: the row's fields record
+ * which projection fact the membership comes from (a body's membership, one body function, one
+ * association year's board, a fixed board group, or a status), and nothing about the membership
+ * is stored or editable. A custom group belongs to a body, stores its membership rows and is
+ * managed by the body's keyholders.
  */
 #[Entity(repositoryClass: GroupRepository::class)]
 #[Table(name: '"Group"')]
@@ -45,27 +45,26 @@ class Group
     use IdentifiableTrait;
 
     /**
-     * The name the group is pushed under, and what the source correlates groups by. A local-only
+     * The name the group is pushed under, and what the source correlates groups by. A derived
      * group keeps the name the resolver derived when it was last pushed; a custom group keeps
-     * the name its keyholders set.
+     * the body's prefix and the name its keyholders set.
      */
     #[Column(type: Types::STRING)]
     public string $displayName;
 
     /**
-     * Whether the membership is derived from the register (local-only) or stored on the group
-     * (custom). The discriminator between the two kinds: local-only rows are read-only in the
-     * administration, custom rows are editable by the body's keyholders.
+     * Whether the membership is derived from the register or stored on the group. Derived groups
+     * are read-only in the administration; custom groups are editable by the body's keyholders.
      */
     #[Column(
         type: Types::BOOLEAN,
         options: ['default' => true],
     )]
-    public bool $localOnly;
+    public bool $derived;
 
     /**
-     * The body the group belongs to: a body's membership drop, a body function drop, or a custom
-     * group. Null for the association-wide drops (boards and statuses).
+     * The body the group belongs to: a body's membership group, a body function group, or a
+     * custom group. Null for the association-wide groups (boards and statuses).
      */
     #[ManyToOne(
         targetEntity: Organ::class,
@@ -78,8 +77,9 @@ class Group
     public ?Organ $organ = null;
 
     /**
-     * Whether this row is a fraternity's inactive seat rather than the body's active membership.
-     * Only meaningful with {@see $organ}; an inactive seat is its own row.
+     * Whether this row is a fraternity's inactive-members group rather than the body's active
+     * membership group. Only meaningful with {@see $organ}; the inactive-members group is a row
+     * of its own.
      */
     #[Column(
         type: Types::BOOLEAN,
@@ -88,7 +88,7 @@ class Group
     public bool $inactiveSeat = false;
 
     /**
-     * The officeholder function of a body function drop. Only meaningful with {@see $organ}.
+     * The officeholder function of a body function group. Only meaningful with {@see $organ}.
      */
     #[Column(
         type: Types::STRING,
@@ -98,7 +98,7 @@ class Group
     public ?InstallationFunctions $organFunction = null;
 
     /**
-     * The first calendar year of the association year of a board drop (BOARD_44 is the board of
+     * The first calendar year of the association year of a board group (BOARD_44 is the board of
      * 2025-26, so its year is 2025). {@see \App\Entity\Decision\AssociationYear} is a value
      * object rather than an entity, so the year is carried as a number rather than a reference.
      */
@@ -109,8 +109,8 @@ class Group
     public ?int $boardYear = null;
 
     /**
-     * The fixed board drop marker: `current`, `recent`, or a board function drop
-     * (`function:<name>`, with a `:plus` suffix for the released-but-undischarged drop).
+     * The fixed board group marker: `current`, `recent`, or a board function group
+     * (`function:<name>`, with a `:plus` suffix for the released-but-undischarged group).
      */
     #[Column(
         type: Types::STRING,
@@ -119,7 +119,7 @@ class Group
     public ?string $boardMarker = null;
 
     /**
-     * The status drop: one membership type, or one of the fixed drops.
+     * The status group: one membership type, or one of the fixed groups.
      */
     #[Column(
         type: Types::STRING,
@@ -147,10 +147,9 @@ class Group
     public private(set) ?DateTimeImmutable $scimSyncedAt = null;
 
     /**
-     * The stable identity the sync addresses the group by: a local-only group keeps the local id
-     * its drops were keyed by (a foundation hash, a board key, a status key); a custom group
-     * carries its own `GROUP:<id>` key once it has an id. Unique, and the lookup a sync message
-     * resolves the row through.
+     * The stable identity the sync addresses the group by. A derived group's key is a body's
+     * foundation hash, a board key or a status key; a custom group carries its own `GROUP:<id>`
+     * key once it has an id. Unique, and the lookup a sync message resolves the row through.
      */
     #[Column(
         type: Types::STRING,
@@ -160,7 +159,7 @@ class Group
     public ?string $sourceKey = null;
 
     /**
-     * The stored membership of a custom group. A local-only group has none: its membership is
+     * The stored membership of a custom group. A derived group has none: its membership is
      * derived from the register at push time.
      *
      * @var Collection<array-key, GroupMembership>
@@ -177,11 +176,11 @@ class Group
 
     public function __construct(
         string $displayName,
-        bool $localOnly = true,
+        bool $derived = true,
         ?Organ $organ = null,
     ) {
         $this->displayName = $displayName;
-        $this->localOnly = $localOnly;
+        $this->derived = $derived;
         $this->organ = $organ;
         $this->memberships = new ArrayCollection();
     }
@@ -229,7 +228,7 @@ class Group
 
     /**
      * Set the timestamp of the last successful SCIM push. It is only sensible when a push just
-     * succeeded, as on the mailing-list pattern this follows.
+     * succeeded.
      */
     public function setScimSyncedAt(
         DateTimeImmutable $scimSyncedAt = new DateTimeImmutable(),

@@ -159,12 +159,12 @@ final class ReconcileCommandTest extends DatabaseTestCase
         );
     }
 
-    public function testItReportsTheParkedAccountsOfGoneMembersAsOrphans(): void
+    public function testItReportsTheAlreadyInactiveAccountsAsOrphans(): void
     {
         $this->client->listedUsers = [
             new ScimUser(
                 userName: 'm99998',
-                remoteId: 'parked-1',
+                remoteId: 'inactive-1',
                 active: false,
             ),
             // Not the sync's scheme: the source's own account, never touched.
@@ -198,7 +198,7 @@ final class ReconcileCommandTest extends DatabaseTestCase
                 externalId: 'BODY:BV-99999.99999.99999.99999',
                 remoteId: 'group-remote-leftover',
             ),
-            // The sync produces this drop, so the dispatched group sync adopts it.
+            // The sync produces this group, so the dispatched group sync adopts it.
             new ScimGroup(
                 displayName: 'BOARD_Current',
                 externalId: 'board:current',
@@ -410,7 +410,7 @@ final class ReconcileCommandTest extends DatabaseTestCase
 
         $group = new Group(
             displayName: 'Study group',
-            localOnly: false,
+            derived: false,
             organ: $organ,
         );
         $this->entityManager->persist($group);

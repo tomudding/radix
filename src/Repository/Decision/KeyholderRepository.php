@@ -27,7 +27,7 @@ class KeyholderRepository extends ServiceEntityRepository
     }
 
     /**
-     * The lidnrs of the members whose key grant is currently valid — the same rule
+     * The lidnrs of the members whose key grant is currently valid. The same rule
      * {@see Keyholder::isCurrent()} applies, and a deleted member's account is not pushed, like
      * the other status groups.
      *

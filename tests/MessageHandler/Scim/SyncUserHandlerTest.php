@@ -189,7 +189,7 @@ final class SyncUserHandlerTest extends DatabaseTestCase
         );
     }
 
-    public function testItResyncsTheCustomGroupsTheMemberSitsIn(): void
+    public function testItResyncsTheCustomGroupsOfTheMember(): void
     {
         $group = $this->aCustomGroupWithMember(self::MEMBER);
 
@@ -210,9 +210,9 @@ final class SyncUserHandlerTest extends DatabaseTestCase
 
     public function testItDoesNotResyncGroupsWhenThePushLeftTheIdAsItWas(): void
     {
-        // The repair loop only owes a group resync when the push established or changed the
-        // member's SCIM id; an unchanged push re-syncs nothing, so the nightly sweep pushes
-        // every group once instead of once per member.
+        // The group resync runs only when the push established or changed the member's SCIM id:
+        // an unchanged push resyncs nothing, so the nightly sweep pushes every group once
+        // instead of once per member.
         $member = $this->member();
         $member->scimId = 'user-remote-old';
         $this->entityManager->flush();
@@ -348,7 +348,7 @@ final class SyncUserHandlerTest extends DatabaseTestCase
 
         $group = new Group(
             displayName: 'Study group',
-            localOnly: false,
+            derived: false,
             organ: $organ,
         );
         $this->entityManager->persist($group);

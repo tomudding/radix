@@ -25,11 +25,11 @@ use Symfony\Component\Messenger\MessageBusInterface;
 /**
  * Pushes one member's account to the SCIM source. The message carries the id only and the handler
  * loads the state, so a redelivery arrives at the same result as the original. The register's
- * members are the source of truth, not only the ones with a website account. A member who is
- * deleted or lapsed is synced inactive; a member the projection no longer holds is left to the
- * nightly reconciliation, which deactivates the account from the source's own listing and needs
- * no stored state for it. The memberships are resynced too, because those groups may finally be
- * able to resolve a member once the SCIM id exists.
+ * members are the source of truth: every member gets an account, whether or not they have a
+ * website account. A member who is deleted or lapsed is synced inactive; a member the projection
+ * no longer holds is left to the nightly reconciliation, which deactivates the account from the
+ * source's own listing and needs no stored state for it. The memberships are resynced too,
+ * because those groups could not include the member until this SCIM id existed.
  */
 #[AsMessageHandler]
 class SyncUserHandler
@@ -85,8 +85,8 @@ class SyncUserHandler
                 $scimUser,
             );
         } catch (ScimException $exception) {
-            // The error lives in the Messenger failed transport and the logs, not on the member:
-            // a failed push leaves the SCIM id as it was, and a stale id next to a failed
+            // The error is recorded in the Messenger failed transport and the logs, not on the
+            // member: a failed push leaves the SCIM id as it was, and a stale id next to a failed
             // transport entry is the per-object failure signal.
             $this->logger->warning(
                 'SCIM user sync failed for member {lidnr} (remote id {remoteId}): {reason}',
@@ -121,9 +121,10 @@ class SyncUserHandler
             ],
         );
 
-        // The group resync closes the repair loop: a group deferred while a member had no id
-        // follows this push. When the push left the id as it was, no group was waiting on it,
-        // and resyncing anyway would re-push every group of every member on the nightly sweep.
+        // The group resync closes the repair loop: a group deferred while the member had no id
+        // is synced after this push. When the push left the id as it was, no group was waiting
+        // on it, and resyncing anyway would re-push every group of every member on the nightly
+        // sweep.
         if ($previousScimId === $remoteId) {
             return;
         }
@@ -132,9 +133,9 @@ class SyncUserHandler
     }
 
     /**
-     * Pushes the account, updating the object the SCIM id names or creating it when there is no
-     * id yet. A stored id whose remote object is gone is dropped, and the create adopts whatever
-     * the source still manages for this user name.
+     * Pushes the account, updating the object with the stored SCIM id or creating it when there
+     * is no id yet. A stored id whose remote object is gone is dropped, and the create adopts
+     * whatever object the source still manages for this user name.
      */
     private function push(
         Member $member,
@@ -148,7 +149,7 @@ class SyncUserHandler
                 )->remoteId;
             } catch (ScimNotFoundException) {
                 // The remote object is gone; the stored id is stale. Drop it, and the create
-                // below adopts whatever the source still manages for this user name.
+                // below adopts whatever object the source still manages for this user name.
                 $member->scimId = null;
                 $this->entityManager->flush();
             }
@@ -158,9 +159,9 @@ class SyncUserHandler
     }
 
     /**
-     * With the user synced, the membership of every group of the member may have needed exactly
-     * this SCIM id; those are synced again — the local-only groups the resolver lists, and the
-     * custom groups the member's stored memberships name.
+     * With the account synced, the member's groups are synced again: a group push could not
+     * include the member until this SCIM id existed. Those are the derived groups the resolver
+     * lists for the member, and the custom groups the member's stored memberships are in.
      */
     private function resyncGroupMemberships(int $lidnr): void
     {

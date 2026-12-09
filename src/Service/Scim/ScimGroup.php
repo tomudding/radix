@@ -7,7 +7,7 @@ namespace App\Service\Scim;
 use function array_map;
 
 /**
- * A group as the SCIM client speaks it. Members are the SCIM source's own user ids: a local id
+ * A group as the SCIM client sends it. Members are the SCIM source's own user ids: a local id
  * must never reach the wire, which is why the caller resolves them through the members' SCIM ids
  * before this is built.
  */

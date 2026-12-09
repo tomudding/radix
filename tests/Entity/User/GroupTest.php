@@ -12,18 +12,18 @@ use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
 
 /**
- * The group entity's membership and sync state: a member sits in a custom group once and only
- * once, leaving is a no-op for a stranger, and the SCIM id and timestamp travel together on a
- * successful push.
+ * The group entity's membership and sync state: a membership is added once and only once,
+ * removing a member who is not in the group is a no-op, and the SCIM id and timestamp travel
+ * together on a successful push.
  */
 #[CoversClass(Group::class)]
 final class GroupTest extends TestCase
 {
-    public function testAMemberSitsInAGroupOnceAndOnlyOnce(): void
+    public function testAddingTheSameMemberTwiceYieldsOneMembership(): void
     {
         $group = new Group(
             displayName: 'Study group',
-            localOnly: false,
+            derived: false,
         );
         $member = $this->aMember(8000);
 
@@ -37,11 +37,11 @@ final class GroupTest extends TestCase
         self::assertTrue($group->isMember(8000));
     }
 
-    public function testRemovingAStrangerIsANoOp(): void
+    public function testRemovingAMemberWhoIsNotInTheGroupIsANoOp(): void
     {
         $group = new Group(
             displayName: 'Study group',
-            localOnly: false,
+            derived: false,
         );
         $group->addMember($this->aMember(8000));
 
@@ -58,7 +58,7 @@ final class GroupTest extends TestCase
     {
         $group = new Group(
             displayName: 'Study group',
-            localOnly: false,
+            derived: false,
         );
         $member = $this->aMember(8000);
         $group->addMember($member);
@@ -76,7 +76,7 @@ final class GroupTest extends TestCase
     {
         $group = new Group(
             displayName: 'Study group',
-            localOnly: false,
+            derived: false,
         );
 
         self::assertNull($group->scimId);
@@ -97,7 +97,7 @@ final class GroupTest extends TestCase
         );
     }
 
-    public function testALocalOnlyGroupCarriesItsSourceLink(): void
+    public function testADerivedGroupCarriesItsSourceKey(): void
     {
         $group = new Group(
             displayName: 'BOARD_Current',
@@ -105,7 +105,7 @@ final class GroupTest extends TestCase
         $group->sourceKey = 'current';
         $group->boardMarker = 'current';
 
-        self::assertTrue($group->localOnly);
+        self::assertTrue($group->derived);
         self::assertNull($group->status);
 
         $status = new Group(

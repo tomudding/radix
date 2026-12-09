@@ -141,7 +141,7 @@
                                     <option value="" selected disabled>{{ 'Choose a body…'|trans }}</option>
                                     {% for organ in organs %}
                                         <option value="{{ organ.foundation.getHash() }}">
-                                            {{ organ.abbr }} — {{ organ.name }}
+                                            {{ organ.abbr }} &middot; {{ organ.name }}
                                             {% if organ.abrogationDate %}
                                                 ({{ 'abrogated %year%'|trans({'%year%': organ.abrogationDate|date('Y')}) }})
                                             {% endif %}
@@ -171,11 +171,11 @@
 
     <div class="panel mt-3">
         <div class="panel-heading">
-            <h3 class="mb-0">{{ 'Association-wide drops'|trans }}</h3>
+            <h3 class="mb-0">{{ 'Association-wide groups'|trans }}</h3>
         </div>
         <div class="panel-body">
             <p class="text-muted">
-                {{ 'The board and status drops are derived from the register and read-only; their membership follows the projection. A push failure leaves the last sync timestamp stale; the worker records the error text in its failed transport and the logs.'|trans }}
+                {{ 'The board and status groups are derived from the register and read-only; their membership follows the projection. A push failure leaves the last sync timestamp stale; the worker records the error text in its failed transport and the logs.'|trans }}
             </p>
             <div class="table-responsive">
                 <table class="table align-middle mb-0">
@@ -187,19 +187,19 @@
                         </tr>
                     </thead>
                     <tbody>
-                        {% for drop in status.associationWide %}
+                        {% for group in status.associationWide %}
                             <tr>
-                                <td><code>{{ drop.displayName }}</code></td>
+                                <td><code>{{ group.displayName }}</code></td>
                                 <td>
-                                    {% if drop.scimId %}
-                                        <code>{{ drop.scimId }}</code>
+                                    {% if group.scimId %}
+                                        <code>{{ group.scimId }}</code>
                                     {% else %}
                                         <small class="text-muted">{{ 'Never pushed'|trans }}</small>
                                     {% endif %}
                                 </td>
                                 <td>
-                                    {% if drop.scimSyncedAt %}
-                                        <small>{{ drop.scimSyncedAt|date('Y-m-d H:i') }}</small>
+                                    {% if group.scimSyncedAt %}
+                                        <small>{{ group.scimSyncedAt|date('Y-m-d H:i') }}</small>
                                     {% else %}
                                         <small class="text-muted">{{ 'Never'|trans }}</small>
                                     {% endif %}
@@ -207,7 +207,7 @@
                             </tr>
                         {% else %}
                             <tr>
-                                <td colspan="3" class="text-center text-muted py-4">{{ 'No drops have been pushed yet.'|trans }}</td>
+                                <td colspan="3" class="text-center text-muted py-4">{{ 'No groups have been pushed yet.'|trans }}</td>
                             </tr>
                         {% endfor %}
                     </tbody>

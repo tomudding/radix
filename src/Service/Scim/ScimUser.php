@@ -8,7 +8,7 @@ use function array_filter;
 use function array_map;
 
 /**
- * A user as the SCIM client speaks it. The mapper fills everything except {@see $remoteId},
+ * A user as the SCIM client sends it. The mapper fills everything except {@see $remoteId},
  * which the SCIM source assigns on create and the client carries on every response.
  */
 final readonly class ScimUser

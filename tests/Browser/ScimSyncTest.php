@@ -40,7 +40,7 @@ final class ScimSyncTest extends BrowserTestCase
         );
         $this->assertPageContains(
             $client,
-            'Association-wide drops',
+            'Association-wide groups',
         );
         self::assertSelectorExists('a[href="/en/admin/scim-sync"]');
     }

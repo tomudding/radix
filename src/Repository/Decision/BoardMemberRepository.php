@@ -72,9 +72,9 @@ class BoardMemberRepository extends ServiceEntityRepository
 
     /**
      * The members of the board in office on a date: installed, not released and not discharged by
-     * it — the same rule {@see \App\Entity\Decision\Member::isCurrentBoard()} applies. A board
-     * released at the association-year boundary therefore leaves the current board drop on the
-     * boundary itself, while the Plus drops keep the released-but-undischarged members until the
+     * it. The same rule {@see \App\Entity\Decision\Member::isCurrentBoard()} applies. A board
+     * released at the association-year boundary therefore leaves the current board group on the
+     * boundary itself, while the Plus groups keep the released-but-undischarged members until the
      * discharge.
      *
      * @return list<int>
@@ -120,8 +120,8 @@ class BoardMemberRepository extends ServiceEntityRepository
 
     /**
      * The members currently serving in one board function: installed in it, not released and not
-     * discharged — the same rule {@see \App\Entity\Decision\Member::isCurrentBoard()} applies,
-     * narrowed to the function. A released member sits in the Plus drop of the function instead,
+     * discharged. The same rule {@see \App\Entity\Decision\Member::isCurrentBoard()} applies,
+     * narrowed to the function. A released member is in the Plus group of the function instead,
      * so the two sets are disjoint.
      *
      * @return list<int>
@@ -173,7 +173,7 @@ class BoardMemberRepository extends ServiceEntityRepository
     }
 
     /**
-     * The members released from one board function but not yet discharged — the transition in
+     * The members released from one board function but not yet discharged: the transition in
      * which a secretary or treasurer keeps their register rights. The same rule
      * {@see \App\Entity\Decision\Member::isReleasedButUndischargedSecretary()} applies,
      * generalized to any function.
@@ -220,7 +220,7 @@ class BoardMemberRepository extends ServiceEntityRepository
     /**
      * The first years of every association year a board term began in, oldest first. This is what
      * the reconciliation enumerates the per-year BOARD_<n> groups from, so each board that ever
-     * existed gets a group even when the current drop has already moved on.
+     * existed gets a group even when the current board group has already moved on.
      *
      * @return list<int>
      */

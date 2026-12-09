@@ -27,15 +27,15 @@ class GroupRepository extends ServiceEntityRepository
     }
 
     /**
-     * The custom groups of a body, by display name. Local-only drops are not looked up here:
-     * they are derived from the register, and the administration lists them through the resolver.
+     * The custom groups of a body, by display name. Derived groups are not looked up here:
+     * their membership comes from the register, and the administration lists them through the resolver.
      *
      * @return list<Group>
      */
     public function findCustomByOrgan(Organ $organ): array
     {
         return $this->createQueryBuilder('g')
-            ->where('g.localOnly = false')
+            ->where('g.derived = false')
             ->andWhere('g.organ = :organ')
             ->setParameter(
                 'organ',
@@ -76,8 +76,8 @@ class GroupRepository extends ServiceEntityRepository
     }
 
     /**
-     * The source keys of the custom groups a member sits in, so a user sync can resync every
-     * group whose membership the member's SCIM id just made resolvable.
+     * The source keys of the custom groups the member's stored memberships are in, so a user sync
+     * can resync every group whose membership the member's SCIM id just made resolvable.
      *
      * @return list<string>
      */
@@ -91,7 +91,7 @@ class GroupRepository extends ServiceEntityRepository
                     'g.memberships',
                     'm',
                 )
-                ->where('g.localOnly = false')
+                ->where('g.derived = false')
                 ->andWhere('m.member = :lidnr')
                 ->andWhere('g.sourceKey IS NOT NULL')
                 ->setParameter(
@@ -114,7 +114,7 @@ class GroupRepository extends ServiceEntityRepository
             static fn (array $row): string => (string) $row['sourceKey'],
             $this->createQueryBuilder('g')
                 ->select('g.sourceKey AS sourceKey')
-                ->where('g.localOnly = false')
+                ->where('g.derived = false')
                 ->andWhere('g.sourceKey IS NOT NULL')
                 ->getQuery()
                 ->getScalarResult(),
@@ -122,7 +122,7 @@ class GroupRepository extends ServiceEntityRepository
     }
 
     /**
-     * The groups the source manages for us, so the administration's sync page can count them.
+     * The groups the source has, so the administration's sync page can count them.
      */
     public function countWithScimId(): int
     {
@@ -134,8 +134,8 @@ class GroupRepository extends ServiceEntityRepository
     }
 
     /**
-     * The groups the source manages whose push never completed: a SCIM id without a sync
-     * timestamp, which the backfill carries over from a link that never synced.
+     * The groups the source has whose push never completed: a SCIM id without a sync
+     * timestamp.
      */
     public function countPushedWithoutSync(): int
     {

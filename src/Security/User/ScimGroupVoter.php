@@ -16,10 +16,10 @@ use Symfony\Component\Security\Core\Authorization\Voter\Vote;
 use Symfony\Component\Security\Core\Authorization\Voter\Voter;
 
 /**
- * Authorizes managing the custom SCIM groups of a body: its keyholders — the chair and the
- * secretary, the members the body's key is granted to — and the administrators. A local-only
- * group is derived from the register and read-only for everyone, so the vote never reaches it:
- * the administration refuses before asking.
+ * Authorizes managing the custom SCIM groups of a body: its keyholders (the chair and the
+ * secretary, the members the body's key is granted to) and the administrators. A derived group
+ * is taken from the register and read-only for everyone, so the vote never reaches it: the
+ * administration refuses before asking.
  *
  * @extends Voter<string, Group|Organ>
  */
@@ -64,8 +64,8 @@ final class ScimGroupVoter extends Voter
             return false;
         }
 
-        // A member can hold several seats in one body — an ordinary seat beside the chair's —
-        // so every installation of the body is scanned, not only the first one found.
+        // A member can be installed in several functions of one body (an ordinary membership
+        // beside the chair's), so every installation of the body is scanned, not only the first.
         $organId = $organ->id;
         $mayManage = false;
         foreach ($user->member->getCurrentOrganInstallations() as $installation) {

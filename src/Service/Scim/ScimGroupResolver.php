@@ -33,18 +33,18 @@ use function strrpos;
 use function substr;
 
 /**
- * Turns a local-only group's source key — a body's foundation hash, a board drop's key or a
- * membership state — into the display name, the external identifier and the member numbers, and
- * into the source link a {@see Group} row carries.
+ * Turns a derived group's source key (a body's foundation hash, a board key or a status key)
+ * into the display name, the external identifier, the member numbers and the fields a
+ * {@see Group} row carries.
  *
  * A body's membership is its active members while it is active and its members at the abrogation
- * date once abrogated; a fraternity's inactive seat is a separate drop. A body function group
- * holds the current officeholders of one function, and only while the body is active: an
- * abrogated body keeps its membership drops alone. A board drop is either one association year's
- * board, the board in office or the last six boards together; a status group is the active
- * members of one membership type, or the formal classes together and the active graduates. The
- * mapping is read straight off the projection, so whatever a dispatch or a reconciliation feeds
- * it in, the handler that consumes it sees the same group.
+ * date once abrogated; a fraternity's inactive members are a separate group. A body function
+ * group is the current officeholders of one function, and only while the body is active: an
+ * abrogated body keeps its membership group alone. A board group is either one association
+ * year's board, the board in office or the last six boards together; a status group is the
+ * active members of one membership type, or the formal classes together and the active
+ * graduates. The mapping is read straight off the projection, so whatever a dispatch or a
+ * reconciliation feeds it in, the handler that consumes it sees the same group.
  */
 final class ScimGroupResolver
 {
@@ -52,14 +52,14 @@ final class ScimGroupResolver
     public const string BOARD_RECENT = 'recent';
 
     /**
-     * The local id prefix of a board function drop; the Plus suffix names the released-but-
-     * undischarged drop of the same function.
+     * The source key prefix of a board function group; the Plus suffix names the released-but-
+     * undischarged group of the same function.
      */
     public const string BOARD_FUNCTION_PREFIX = 'function:';
     public const string BOARD_FUNCTION_PLUS_SUFFIX = ':plus';
 
     /**
-     * The local id suffix of a fraternity's inactive-members group. The group shares the body
+     * The source key suffix of a fraternity's inactive-members group. The group shares the body
      * kind and foundation hash; the suffix distinguishes it from the active body group.
      */
     public const string BODY_INACTIVE_SUFFIX = ':inactive';
@@ -78,7 +78,7 @@ final class ScimGroupResolver
     }
 
     /**
-     * Resolves any local-only group by its source key, so a caller (a dispatch, a reconciliation)
+     * Resolves any derived group by its source key, so a caller (a dispatch, a reconciliation)
      * treats the group kinds uniformly. Null when the key names a custom group, a shape the sync
      * does not produce, or nothing the projection has.
      */
@@ -112,10 +112,10 @@ final class ScimGroupResolver
     }
 
     /**
-     * Every local-only group source key the projection has, for a full sync or a reconciliation:
-     * the bodies (active and abrogated, by foundation hash), the inactive drop of a fraternity,
-     * every body function of an active body that ever had an officeholder, the board drops and
-     * the status drops.
+     * Every derived group source key the projection has, for a full sync or a reconciliation:
+     * the bodies (active and abrogated, by foundation hash), the inactive group of a fraternity,
+     * every body function of an active body that ever had an officeholder, the board groups and
+     * the status groups.
      * The reconciliation walks this so a group that a write never touched is still brought in
      * line.
      *
@@ -131,8 +131,8 @@ final class ScimGroupResolver
     }
 
     /**
-     * The association-wide local-only drops — the board drops and the status drops — which the
-     * administration's sync page lists read-only. The body drops belong to their body's groups
+     * The association-wide derived groups: the board groups and the status groups, which the
+     * administration's sync page lists read-only. The body groups belong to their body's groups
      * page.
      *
      * @return list<string>
@@ -147,7 +147,7 @@ final class ScimGroupResolver
 
     /**
      * The group source keys a body owns: its membership group, its inactive group where the body
-     * has one, and — while the body is active — every function it ever used. An abrogated body
+     * has one, and (while the body is active) every function it ever used. An abrogated body
      * owns no function groups. A single-body push brings all of them along.
      *
      * @return list<string>
@@ -186,9 +186,9 @@ final class ScimGroupResolver
 
     /**
      * The group source keys a member currently belongs to: their bodies and body functions, the
-     * board drops their current installation appears in, and their status. This is what a user
-     * sync must resync once the member's SCIM id exists, because those groups could not resolve
-     * the member before.
+     * board groups their current installation appears in, and their status. A user sync must
+     * resync these once the member's SCIM id exists: until it did, the member could not be
+     * included in their membership.
      *
      * @return list<string>
      */
@@ -271,9 +271,9 @@ final class ScimGroupResolver
     }
 
     /**
-     * A local-only group row for the source key, with its source link filled in, or null when
-     * the key names a custom group or a shape the sync does not produce. The row is not
-     * persisted; the caller persists it and the first push fills its SCIM state.
+     * A derived group row for the source key, its kind filled in, or null when the key names a
+     * custom group or a shape the sync does not produce. The row is not persisted; the caller
+     * persists it and the first push fills its SCIM state.
      */
     public function groupFor(
         string $sourceKey,
@@ -315,7 +315,7 @@ final class ScimGroupResolver
     }
 
     /**
-     * Whether a board installation is in the released-but-not-yet-discharged transition — the
+     * Whether a board installation is in the released-but-not-yet-discharged transition: the
      * same rule {@see \App\Entity\Decision\Member::isReleasedButUndischargedSecretary()} applies,
      * generalized to any function.
      */
@@ -337,8 +337,8 @@ final class ScimGroupResolver
     /**
      * The kind and identifier of a source key, or null for a custom group's key and for a shape
      * the sync does not produce. The fixed keys are recognised before the body keys: a
-     * foundation hash carries letters, digits, hyphens and dots, never a colon, and never reads
-     * as one of the fixed keys.
+     * foundation hash carries letters, digits, hyphens and dots, never a colon, and never
+     * matches one of the fixed keys.
      *
      * @return array{kind: string, id: string}|null
      */
@@ -552,7 +552,7 @@ final class ScimGroupResolver
         }
 
         // Every board function, current and Plus: a function the board never used still gets both
-        // drops, so a first installation does not wait for the next full sweep.
+        // groups, so a first installation does not wait for the next full sweep.
         foreach (BoardFunctions::cases() as $function) {
             $keys[] = self::boardFunctionKey($function);
             $keys[] = self::boardFunctionKey($function) . self::BOARD_FUNCTION_PLUS_SUFFIX;
@@ -616,8 +616,9 @@ final class ScimGroupResolver
     }
 
     /**
-     * A fraternity's inactive members. Only a fraternity has this seat; every other body type
-     * resolves to no group, so a stale link for a former fraternity can be left alone.
+     * A fraternity's inactive members. Only a fraternity's type allows inactive members; every
+     * other body type resolves to no group, and a remote object that stops resolving is left
+     * for the reconciliation to report.
      */
     private function inactiveBodyGroup(string $foundationHash): ?ResolvedScimGroup
     {
@@ -834,7 +835,7 @@ final class ScimGroupResolver
     }
 
     /**
-     * The source key of a board function drop. The function's Dutch value is the stable identity
+     * The source key of a board function group. The function's Dutch value is the stable identity
      * the decisions carry; the display name and external id render the English case name.
      */
     public static function boardFunctionKey(BoardFunctions $function): string
@@ -872,9 +873,9 @@ final class ScimGroupResolver
 
     /**
      * The status groups a member can belong to: every type group, the formal-members and
-     * graduates drops, and the keyholders while their grant is current. Every type group is
-     * returned on purpose: after a type change the old group has to be reconciled too, and the
-     * membership handler computes that group's current membership from the projection.
+     * graduates groups, and the keyholders group while the member is a keyholder. Every type
+     * group is returned on purpose: after a type change the old group has to be reconciled too,
+     * and the membership handler computes that group's current membership from the projection.
      *
      * @return list<string>
      */
@@ -898,10 +899,9 @@ final class ScimGroupResolver
     }
 
     /**
-     * Every body the projection holds, with the foundation hash, whether its type has the
-     * inactive seat, and whether it is abrogated. A body that was never written to after a
-     * dispatch still has a group on the source, which is why the reconciliation walks this
-     * complete set.
+     * Every body in the projection, with the foundation hash, whether its type allows inactive
+     * members, and whether it is abrogated. A body that no recent write touched can still have
+     * a group on the source, which is why the reconciliation walks this complete set.
      *
      * @return array<int, array{hash: string, allowsInactive: bool, abrogated: bool}>
      */

@@ -74,8 +74,8 @@ class MemberRepository extends ServiceEntityRepository
 
     /**
      * The SCIM ids of the given members that have one. A group's membership is only resolvable
-     * once every member has an id; the caller dispatches the user syncs of the missing members
-     * and the group follows theirs.
+     * once every member has an id; the caller dispatches the user syncs of the missing members,
+     * and the group is synced again once they have ids.
      *
      * @param list<int> $lidnrs
      *
@@ -110,7 +110,7 @@ class MemberRepository extends ServiceEntityRepository
     }
 
     /**
-     * The members the source manages an account for, so the administration's sync page can count
+     * The members the source has an account for, so the administration's sync page can count
      * them.
      */
     public function countWithScimId(): int
@@ -124,7 +124,7 @@ class MemberRepository extends ServiceEntityRepository
 
     /**
      * The members the source has an account for whose push never completed: a SCIM id without a
-     * sync timestamp, which the backfill carries over from a link that never synced.
+     * sync timestamp.
      */
     public function countPushedWithoutSync(): int
     {

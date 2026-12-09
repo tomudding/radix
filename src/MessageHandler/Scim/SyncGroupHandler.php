@@ -31,12 +31,12 @@ use function count;
 /**
  * Brings one group and its membership in line with the local state. The message carries the
  * group's source key only, so a redelivery arrives at the same result as the original. A
- * local-only group is resolved from the projection on each run, which is where the body, board
- * and status drops all come from, and its row keeps the display name and the SCIM state; a
+ * derived group is resolved from the projection on each run: that is where the body, board and
+ * status groups get their membership. Its row keeps the display name and the SCIM state; a
  * custom group pushes its stored membership. Every dispatched message pushes the full state,
  * which is idempotent and repairs what the source changed out of band. A member without an SCIM
- * id is never sent as a local id: a sync of that user is dispatched instead, and that handler
- * syncs this group again once the id exists.
+ * id cannot be named in a group's membership: a sync of that member is dispatched instead, and
+ * that handler syncs this group again once the id exists.
  */
 #[AsMessageHandler]
 class SyncGroupHandler
@@ -74,10 +74,10 @@ class SyncGroupHandler
             ],
         );
         if (null === $group) {
-            // A local-only group gets its row on the first push. A custom group's row is never
-            // missing — it is created and deleted through the administration — so a message for
-            // its key after the row is gone is a late message, and the remote object is left for
-            // the reconciliation to report.
+            // A derived group gets its row on the first push. A custom group's row is never
+            // missing (it is created and deleted through the administration), so a message for
+            // its key after the row is gone is a late message, and the reconciliation reports
+            // the remote object.
             $resolved = $this->groupResolver->resolve($sourceKey);
             if (null === $resolved) {
                 $this->logger->debug(
@@ -105,7 +105,7 @@ class SyncGroupHandler
             $this->entityManager->flush();
         }
 
-        if ($group->localOnly) {
+        if ($group->derived) {
             $resolved = $this->groupResolver->resolve($sourceKey);
             if (null === $resolved) {
                 // The group no longer resolves; the row stays, and the reconciliation reports
@@ -118,8 +118,8 @@ class SyncGroupHandler
                 return;
             }
 
-            // The pushed name is the resolver's, so a body renamed by an abrogation heals on
-            // this push and the row keeps showing what the source holds.
+            // The pushed name is the resolver's, so a body renamed by an abrogation is pushed
+            // under its new name and the row shows what the source holds.
             $group->displayName = $resolved->displayName;
             $displayName = $resolved->displayName;
             $externalId = $resolved->externalId;
@@ -169,8 +169,8 @@ class SyncGroupHandler
                 $scimGroup,
             );
         } catch (ScimException $exception) {
-            // The error lives in the Messenger failed transport and the logs, not on the group:
-            // a failed push leaves the SCIM id as it was.
+            // The error is recorded in the Messenger failed transport and the logs, not on the
+            // group: a failed push leaves the SCIM id as it was.
             $this->logger->warning(
                 'SCIM group sync failed for {sourceKey} (remote id {remoteId}): {reason}',
                 [
@@ -206,9 +206,9 @@ class SyncGroupHandler
     }
 
     /**
-     * Pushes the full state, updating the object the SCIM id names or creating it when there is
-     * no id yet. A stored id whose remote object is gone is dropped, and the create adopts
-     * whatever the source still manages for this identifier.
+     * Pushes the full state, updating the object with the stored SCIM id or creating it when
+     * there is no id yet. A stored id whose remote object is gone is dropped, and the create
+     * adopts whatever object the source still manages for this identifier.
      */
     private function sync(
         Group $group,

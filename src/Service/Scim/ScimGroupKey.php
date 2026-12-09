@@ -8,6 +8,7 @@ use App\Entity\Database\Enums\BoardFunctions;
 use App\Entity\Database\Enums\InstallationFunctions;
 use App\Entity\Decision\AssociationYear;
 
+use function mb_strtoupper;
 use function sprintf;
 use function str_starts_with;
 use function strtolower;
@@ -16,8 +17,8 @@ use function ucfirst;
 /**
  * The stable identity and the displayed name of a group on the SCIM source.
  *
- * The externalId always names the body by its foundation hash — never by its abbreviation, which
- * a later body can reuse after an abrogation — and does not change when the body is abrogated;
+ * The externalId always names the body by its foundation hash (never by its abbreviation, which
+ * a later body can reuse after an abrogation) and does not change when the body is abrogated;
  * only the displayName does, gaining the HIST_ marker and the year. The boards are counted from
  * GEWIS's founding (1982-83 is 1, so the 2025-26 board is 44), plus the fixed BOARD_Current and
  * BOARD_Boards. These names are fixed by the consumers, so each is pinned here.
@@ -28,7 +29,7 @@ final readonly class ScimGroupKey
 
     /**
      * The external-id prefixes every group the sync creates carries, mirroring the factories
-     * below. A group outside them is not ours, however its name reads.
+     * below. A group outside them is not ours, whatever its name.
      */
     public const array EXTERNAL_ID_PREFIXES = [
         'BODY:',
@@ -40,8 +41,8 @@ final readonly class ScimGroupKey
 
     /**
      * The prefix of a custom group's own key scheme. A custom group carries its id under this
-     * prefix as both its source key and its external identifier, so reconcile's {@see isOurs()}
-     * keeps classifying the group and the source can adopt it on create.
+     * prefix as both its source key and its external identifier, so {@see isOurs()} still
+     * classifies the group, and the source can adopt it on create.
      */
     public const string CUSTOM_SOURCE_KEY_PREFIX = 'GROUP:';
 
@@ -52,7 +53,7 @@ final readonly class ScimGroupKey
     }
 
     /**
-     * Whether an external identifier names a group the sync creates. The commands use it to
+     * Whether an external identifier belongs to a group the sync creates. The commands use it to
      * tell the sync's own objects from the source's; nothing else may be deleted or adopted on
      * the strength of a name.
      */
@@ -73,7 +74,7 @@ final readonly class ScimGroupKey
     }
 
     /**
-     * An active body. The clean name belongs to the one body that bears the letters right now.
+     * An active body. The clean name belongs to the one body that uses the abbreviation now.
      */
     public static function activeBody(
         string $abbr,
@@ -108,8 +109,8 @@ final readonly class ScimGroupKey
     }
 
     /**
-     * The inactive members of a fraternity. An inactive seat is a separate membership of the body
-     * rather than a role within it, so it gets a drop of its own.
+     * The inactive members of a fraternity. The inactive members are a separate membership of
+     * the body rather than a role within it, so they get a group of their own.
      */
     public static function inactiveBody(
         string $abbr,
@@ -129,10 +130,10 @@ final readonly class ScimGroupKey
     }
 
     /**
-     * A function held within a body. The drop exists only while the body is active: an abrogated
+     * A function within a body. The group exists only while the body is active: an abrogated
      * body has no function groups, so there is no HIST_ variant here. The external identifier
      * keeps the function's Dutch value, the stable identity the decisions carry; the display name
-     * uses the English case name, like the board function drops.
+     * uses the English case name, like the board function groups.
      */
     public static function bodyFunction(
         string $abbr,
@@ -164,7 +165,7 @@ final readonly class ScimGroupKey
     }
 
     /**
-     * The group that holds the board in office. Its membership is recomputed from the board
+     * The group of the board in office. Its membership is recomputed from the board
      * installations around the association-year boundary (July 1st), not from a stored flag.
      */
     public static function currentBoard(): self
@@ -176,9 +177,9 @@ final readonly class ScimGroupKey
     }
 
     /**
-     * The group that holds the current board and the five before it — per the consumers, the
-     * "last five boards" drop is those six years together. The board that left on July 1st is
-     * therefore still present here the day after, while BOARD_Current has already moved on to the
+     * The group of the current board and the five before it: per the consumers, the "last five
+     * boards" group is those six years together. The board that left office on July 1st is
+     * therefore still in the group the day after, while BOARD_Current has already moved to the
      * new one.
      */
     public static function recentBoards(): self
@@ -190,10 +191,11 @@ final readonly class ScimGroupKey
     }
 
     /**
-     * The group for one board function: the members installed in it and not yet discharged. The
-     * Plus drop holds those released from the function but not yet discharged — the transition
-     * in which a secretary or treasurer keeps their register rights. The function is named by its
-     * English case name, so the drops read BOARD_Secretary and BOARD_SecretaryPlus.
+     * The group for one board function: the members installed in it and not yet discharged.
+     * The Plus group contains those released from the function but not yet discharged: the
+     * transition in which a secretary or treasurer keeps their register rights. The function is
+     * named by its English case name, so the display names read BOARD_Secretary and
+     * BOARD_SecretaryPlus.
      */
     public static function boardFunction(
         BoardFunctions $function,
@@ -226,9 +228,9 @@ final readonly class ScimGroupKey
     }
 
     /**
-     * The group of the formal members together — the ordinary, external and honorary members, the
+     * The group of the formal members together: the ordinary, external and honorary members, the
      * classes that may vote at a general meeting. Kept apart from the per-class groups above, and
-     * from GRADUATES: a graduate holds graduate status, not membership.
+     * from GRADUATES: a graduate has graduate status, not membership.
      */
     public static function formalMembers(): self
     {
@@ -252,7 +254,7 @@ final readonly class ScimGroupKey
 
     /**
      * The group of the members whose key grant is currently valid. Keyholdership is a grant with
-     * an expiration, not a membership state, so it is its own drop rather than a MEMBER_ class.
+     * an expiration, not a membership state, so it is its own group rather than a MEMBER_ class.
      */
     public static function keyholders(): self
     {
@@ -263,11 +265,23 @@ final readonly class ScimGroupKey
     }
 
     /**
-     * The external identifier of a custom group: its own id under the sync's key scheme. The
-     * display name is the body's keyholders' own, so no factory here renders one.
+     * The external identifier of a custom group: its own id under the sync's key scheme.
+     * The display name is composed once at creation, from the body's prefix and the
+     * keyholders' name ({@see customDisplayName}).
      */
     public static function customExternalId(int $groupId): string
     {
         return self::CUSTOM_SOURCE_KEY_PREFIX . $groupId;
+    }
+
+    /**
+     * The display name of a custom group: the body's prefix and the keyholders' name in
+     * capitals, so a custom group carries the same prefix as the body's derived groups.
+     */
+    public static function customDisplayName(
+        string $abbr,
+        string $name,
+    ): string {
+        return 'BODY_' . $abbr . '_' . mb_strtoupper($name);
     }
 }

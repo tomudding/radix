@@ -6,7 +6,7 @@ namespace App\Service\Scim;
 
 use App\Repository\Decision\MemberRepository;
 use App\Repository\User\GroupRepository;
-use App\ViewModel\Scim\ScimSyncDrop;
+use App\ViewModel\Scim\ScimSyncGroupRow;
 use App\ViewModel\Scim\ScimSyncStatus;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 
@@ -14,8 +14,8 @@ use function max;
 
 /**
  * Reads the state of the SCIM sync for the administration's sync page: the configuration that
- * governs it, the objects the source manages for us, and where the newest push stands. Read-only;
- * the page's actions dispatch messages, they do not run here.
+ * governs it, the objects the source manages, and where the newest push stands. Read-only; the
+ * page's actions dispatch messages, they do not run here.
  */
 final readonly class ScimSyncStatusProvider
 {
@@ -40,13 +40,13 @@ final readonly class ScimSyncStatusProvider
             $rows[$group->sourceKey] = $group;
         }
 
-        $drops = [];
+        $groups = [];
         foreach ($this->groupResolver->associationWideSourceKeys() as $sourceKey) {
             $row = $rows[$sourceKey] ?? null;
             $displayName = $row?->displayName;
             if (null === $displayName) {
-                // A drop the sync has not pushed yet has no row to take the name from; the
-                // resolver renders it, so the page lists every drop the sync produces.
+                // A group the sync has not pushed yet has no row; its name comes from the
+                // resolver instead, so the page lists every group the sync produces.
                 $displayName = $sourceKey;
                 $resolved = $this->groupResolver->resolve($sourceKey);
                 if (null !== $resolved) {
@@ -54,7 +54,7 @@ final readonly class ScimSyncStatusProvider
                 }
             }
 
-            $drops[] = new ScimSyncDrop(
+            $groups[] = new ScimSyncGroupRow(
                 displayName: $displayName,
                 scimId: $row?->scimId,
                 scimSyncedAt: $row?->scimSyncedAt,
@@ -79,7 +79,7 @@ final readonly class ScimSyncStatusProvider
                     $groupSyncedAt,
                 ),
             },
-            associationWide: $drops,
+            associationWide: $groups,
         );
     }
 }

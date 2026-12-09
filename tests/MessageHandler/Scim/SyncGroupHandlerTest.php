@@ -100,7 +100,7 @@ final class SyncGroupHandlerTest extends DatabaseTestCase
 
         $row = $this->row();
         self::assertNotNull($row);
-        self::assertTrue($row->localOnly);
+        self::assertTrue($row->derived);
         self::assertSame(
             $this->bodyHash(),
             $row->sourceKey,
@@ -343,7 +343,7 @@ final class SyncGroupHandlerTest extends DatabaseTestCase
 
         $group = new Group(
             displayName: 'Study group',
-            localOnly: false,
+            derived: false,
             organ: $organ,
         );
         $this->entityManager->persist($group);

@@ -15,8 +15,8 @@ use Doctrine\ORM\Mapping\UniqueConstraint;
  * One membership of a custom SCIM group: a group and one of the register's members. Graduates are
  * members of the projection like any other, so they need no separate kind.
  *
- * The membership goes with the group when the group is deleted, and with the member when the
- * projection drops a hard-deleted member's row.
+ * The membership is deleted with its group, and with the member when a hard-deleted member is
+ * removed from the projection.
  */
 #[Entity]
 #[UniqueConstraint(

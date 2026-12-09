@@ -8,17 +8,18 @@ use DateTimeImmutable;
 
 /**
  * Everything the sync page shows about the SCIM sync: whether it is on, what the source is, how
- * many objects the source manages for us, and where the newest push stands. Read-only state; the
- * actions live on the page, not here.
+ * many objects the source manages, and where the newest push stands. Read-only state; the page's
+ * actions dispatch messages, they do not run here.
  *
- * Failures are not shown here: they live in the Messenger failed transport and the logs, and a
- * stale {@see $lastSyncedAt} next to a failed transport entry is the per-object failure signal.
+ * Failures are not shown here: they are recorded in the Messenger failed transport and the logs,
+ * and a stale {@see $lastSyncedAt} next to a failed transport entry is the per-object failure
+ * signal.
  */
 final readonly class ScimSyncStatus
 {
     /**
-     * @param list<ScimSyncDrop> $associationWide
-     *   the association-wide local-only drops — the board drops and the status drops — read-only
+     * @param list<ScimSyncGroupRow> $associationWide
+     *   the association-wide derived groups (the board groups and the status groups), read-only
      */
     public function __construct(
         public bool $enabled,

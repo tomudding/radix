@@ -280,9 +280,8 @@ class Member
 
     /**
      * The identifier the SCIM source gave the member's account, null until the first successful
-     * push. Written by the SCIM sync through the application manager: this is the one column of
-     * the projection the sync owns, and the projection rebuild never assigns it, so it survives
-     * every `app:decision:generate` and every listener-driven rewrite.
+     * push. Written by the SCIM sync through the application manager: the projection rebuild never
+     * assigns it, so it survives every `app:decision:generate` and every listener-driven rewrite.
      */
     #[Column(
         type: Types::STRING,
@@ -339,7 +338,7 @@ class Member
 
     /**
      * Set the timestamp of the last successful SCIM push. It is only sensible when a push just
-     * succeeded, as on the mailing-list pattern this follows.
+     * succeeded.
      */
     public function setScimSyncedAt(
         DateTimeImmutable $scimSyncedAt = new DateTimeImmutable(),

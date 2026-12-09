@@ -103,7 +103,7 @@
         path('admin/scim-sync/groups/delete', {group: group.id}),
         csrf_token('scim_group_delete-' ~ group.id),
         'Delete this group?'|trans,
-        'The group goes with its membership. The object on the SCIM source is kept, and the nightly reconciliation reports it as an orphan rather than deleting it.'|trans,
+        'Deleting the group also deletes its membership. The object on the SCIM source is kept, and the nightly reconciliation reports it as an orphan rather than deleting it.'|trans,
         'Delete'|trans,
         'danger',
     ) }}

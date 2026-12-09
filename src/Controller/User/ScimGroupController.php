@@ -17,7 +17,7 @@ use App\Repository\User\GroupRepository;
 use App\Security\User\ScimGroupVoter;
 use App\Service\Scim\ScimGroupKey;
 use App\Service\Scim\ScimGroupResolver;
-use App\ViewModel\Scim\ScimBodyDrop;
+use App\ViewModel\Scim\ScimBodyGroupRow;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
@@ -33,10 +33,10 @@ use Symfony\Contracts\Translation\TranslatorInterface;
 use function count;
 
 /**
- * The custom SCIM groups of a body: the body's local-only drops listed read-only — their
- * membership is derived from the register, and there is nothing to track — and the custom groups
+ * The custom SCIM groups of a body: the body's derived groups listed read-only (their
+ * membership comes from the register, and there is nothing to manage) and the custom groups
  * fully managed, with their membership. The body's keyholders (chair and secretary) and the
- * administrators manage; every other member sees the drops. An abrogated body takes no new
+ * administrators manage; every other member only views. An abrogated body takes no new
  * custom groups: its groups are the membership frozen at the abrogation, and no one adds more.
  *
  * The page only dispatches; the handlers do the work on the SCIM transport, so a save returns
@@ -107,7 +107,7 @@ class ScimGroupController extends AbstractController
         ) {
             $group = new Group(
                 displayName: '',
-                localOnly: false,
+                derived: false,
                 organ: $organ,
             );
             $form = $this->createForm(
@@ -120,6 +120,12 @@ class ScimGroupController extends AbstractController
                 $form->isSubmitted()
                 && $form->isValid()
             ) {
+                // The created name carries the body's prefix, like the body's derived groups.
+                $group->displayName = ScimGroupKey::customDisplayName(
+                    $organ->abbr,
+                    $group->displayName,
+                );
+
                 $this->entityManager->persist($group);
                 $this->entityManager->flush();
 
@@ -154,7 +160,9 @@ class ScimGroupController extends AbstractController
                 'organ' => $organ,
                 'form' => $form,
                 'mayManage' => $mayManage,
-                'localDrops' => $this->localDrops($organ),
+                'derivedGroups' => $this->derivedGroups(
+                    $organ,
+                ),
                 'customGroups' => $this->groupRepository->findCustomByOrgan($organ),
             ],
         );
@@ -254,7 +262,7 @@ class ScimGroupController extends AbstractController
             && $form->isValid()
         ) {
             // The picker resolves the register's member; the group's membership is the
-            // projection's, which holds every member the register has.
+            // projection's, which contains every member the register has.
             $picked = $form->getData();
             $member = null !== $picked
                 ? $this->memberRepository->findSimple(
@@ -390,8 +398,9 @@ class ScimGroupController extends AbstractController
 
         $organ = $group->organ;
 
-        // The group goes with its membership rows. The object on the source is left in place:
-        // the nightly reconciliation reports it as an orphan rather than deleting it.
+        // Deleting the group also deletes its membership rows. The object on the source is
+        // left in place: the nightly reconciliation reports it as an orphan rather than
+        // deleting it.
         $this->entityManager->remove($group);
         $this->entityManager->flush();
 
@@ -414,13 +423,13 @@ class ScimGroupController extends AbstractController
     }
 
     /**
-     * The body's local-only drops, resolved from the register on every render: the name and the
-     * member count come from the resolver, and the SCIM state from the row, which is null until
-     * the first push gives the drop one.
+     * The body's derived groups, resolved from the register on every render: the name and the
+     * member count come from the resolver, and the SCIM state from the row, null until the
+     * first push.
      *
-     * @return list<ScimBodyDrop>
+     * @return list<ScimBodyGroupRow>
      */
-    private function localDrops(Organ $organ): array
+    private function derivedGroups(Organ $organ): array
     {
         $sourceKeys = $this->groupResolver->refsForBody(
             $organ->foundation->getHash(),
@@ -437,28 +446,28 @@ class ScimGroupController extends AbstractController
             $rows[(string) $group->sourceKey] = $group;
         }
 
-        $drops = [];
+        $groups = [];
         foreach ($sourceKeys as $sourceKey) {
             $resolved = $this->groupResolver->resolve($sourceKey);
             if (null === $resolved) {
                 continue;
             }
 
-            $drops[] = new ScimBodyDrop(
+            $groups[] = new ScimBodyGroupRow(
                 displayName: $resolved->displayName,
                 memberCount: count($resolved->memberLidnrs),
                 scimSyncedAt: ($rows[$sourceKey] ?? null)?->scimSyncedAt,
             );
         }
 
-        return $drops;
+        return $groups;
     }
 
     private function assertCustom(Group $group): void
     {
-        if ($group->localOnly) {
+        if ($group->derived) {
             throw $this->createAccessDeniedException(
-                'Local-only groups are derived from the register and cannot be edited.',
+                'Groups derived from the register cannot be edited.',
             );
         }
     }

@@ -18,9 +18,9 @@ use function count;
 
 /**
  * What the administration's sync page reads: the counts of the objects the source manages, the
- * newest push, the pushes that never completed, and the association-wide drops listed read-only.
- * The state is written by the sync handlers, so the seed holds none; each test builds the state
- * it reports.
+ * newest push, the pushes that never completed, and the association-wide groups listed
+ * read-only. The state is written by the sync handlers, so the seed has none; each test builds
+ * the state it reports.
  */
 #[CoversClass(ScimSyncStatusProvider::class)]
 final class ScimSyncStatusProviderTest extends DatabaseTestCase
@@ -61,7 +61,7 @@ final class ScimSyncStatusProviderTest extends DatabaseTestCase
         );
         self::assertNull($status->lastSyncedAt);
 
-        // Every association-wide drop is still listed, without a SCIM state until it is pushed.
+        // Every association-wide group is still listed, without a SCIM state until it is pushed.
         self::assertCount(
             count($this->groupResolver->associationWideSourceKeys()),
             $status->associationWide,
@@ -69,7 +69,7 @@ final class ScimSyncStatusProviderTest extends DatabaseTestCase
         self::assertContains(
             'BOARD_Current',
             array_map(
-                static fn (object $drop): string => $drop->displayName,
+                static fn (object $group): string => $group->displayName,
                 $status->associationWide,
             ),
         );
@@ -122,8 +122,8 @@ final class ScimSyncStatusProviderTest extends DatabaseTestCase
             Member::class,
             $member,
         );
-        // A SCIM id without a sync timestamp: the backfill carries one over from a link that
-        // never completed a push.
+        // A SCIM id without a sync timestamp: the sync sets both together on a successful
+        // push, so the test writes the id alone to build this state.
         $member->scimId = 'remote-user';
 
         $this->aGroup(
@@ -142,7 +142,7 @@ final class ScimSyncStatusProviderTest extends DatabaseTestCase
         self::assertNull($status->lastSyncedAt);
     }
 
-    public function testItListsTheAssociationWideDropsWithTheirState(): void
+    public function testItListsTheAssociationWideGroupsWithTheirState(): void
     {
         $this->aGroup(
             sourceKey: ScimGroupResolver::BOARD_CURRENT,
@@ -156,9 +156,9 @@ final class ScimSyncStatusProviderTest extends DatabaseTestCase
         $status = $this->provider->status();
 
         $current = null;
-        foreach ($status->associationWide as $drop) {
-            if ('BOARD_Current' === $drop->displayName) {
-                $current = $drop;
+        foreach ($status->associationWide as $group) {
+            if ('BOARD_Current' === $group->displayName) {
+                $current = $group;
 
                 break;
             }

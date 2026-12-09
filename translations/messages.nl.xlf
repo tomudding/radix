@@ -1717,8 +1717,8 @@
         <source>Association magazine</source>
         <target state="translated">Verenigingsblad</target>
       </trans-unit>
-      <trans-unit id="YFouKzO" resname="Association-wide drops">
-        <source>Association-wide drops</source>
+      <trans-unit id="62AcCB3" resname="Association-wide groups">
+        <source>Association-wide groups</source>
         <target state="translated">Verenigingsbrede groepen</target>
       </trans-unit>
       <trans-unit id="fS2Q0GL" resname="At least one mutation is required.">
@@ -3133,9 +3133,21 @@
         <source>Deleting a member removes their record and their body history. Letting the membership expire is almost always what you want instead.</source>
         <target state="translated">Een lid verwijderen wist het record en de orgaangeschiedenis. Het lidmaatschap laten verlopen is bijna altijd wat je in plaats daarvan wilt.</target>
       </trans-unit>
+      <trans-unit id="bhFFixM" resname="Deleting the group also deletes its membership. The object on the SCIM source is kept, and the nightly reconciliation reports it as an orphan rather than deleting it.">
+        <source>Deleting the group also deletes its membership. The object on the SCIM source is kept, and the nightly reconciliation reports it as an orphan rather than deleting it.</source>
+        <target state="translated">Bij het verwijderen van de groep wordt ook de samenstelling verwijderd. Het object op de SCIM-bron blijft behouden, en de nachtelijke reconciliatie meldt het als weesobject in plaats van het te verwijderen.</target>
+      </trans-unit>
       <trans-unit id="SEwWJUe" resname="Delivery">
         <source>Delivery</source>
         <target>Bezorging</target>
+      </trans-unit>
+      <trans-unit id="V8quhd." resname="Derived groups">
+        <source>Derived groups</source>
+        <target state="translated">Afgeleide groepen</target>
+      </trans-unit>
+      <trans-unit id="m3pZQ5g" resname="Derived groups take their membership from the register on every push and cannot be edited here. Custom groups store their membership and are pushed as it stands.">
+        <source>Derived groups take their membership from the register on every push and cannot be edited here. Custom groups store their membership and are pushed as it stands.</source>
+        <target state="translated">Afgeleide groepen nemen hun samenstelling bij elke push uit het register over en kunnen hier niet worden bewerkt. Aangepaste groepen bewaren hun samenstelling en worden zoals die is gepusht.</target>
       </trans-unit>
       <trans-unit id="3UyRwGq" resname="Describe the allocation method">
         <source>Describe the allocation method</source>
@@ -5469,10 +5481,6 @@
         <source>Loading tags…</source>
         <target>Tags laden…</target>
       </trans-unit>
-      <trans-unit id="heOp4LG" resname="Local-only drops">
-        <source>Local-only drops</source>
-        <target state="translated">Alleen-lokale groepen</target>
-      </trans-unit>
       <trans-unit id="nODxdW." resname="Location">
         <source>Location</source>
         <target>Locatie</target>
@@ -6425,10 +6433,6 @@
         <source>No documents were uploaded under this agenda point.</source>
         <target state="translated">Er zijn geen documenten geüpload onder dit agendapunt.</target>
       </trans-unit>
-      <trans-unit id="NODuj9e" resname="No drops have been pushed yet.">
-        <source>No drops have been pushed yet.</source>
-        <target state="translated">Er zijn nog geen groepen gepusht.</target>
-      </trans-unit>
       <trans-unit id="aOcQUCS" resname="No e-mail on record">
         <source>No e-mail on record</source>
         <target state="translated">Geen e-mailadres geregistreerd</target>
@@ -6464,6 +6468,10 @@
       <trans-unit id="gvdbP0j" resname="No fraternities have retired yet.">
         <source>No fraternities have retired yet.</source>
         <target state="translated">Er zijn nog geen disputen met pensioen.</target>
+      </trans-unit>
+      <trans-unit id="K6HBRMP" resname="No groups have been pushed yet.">
+        <source>No groups have been pushed yet.</source>
+        <target state="translated">Er zijn nog geen groepen gepusht.</target>
       </trans-unit>
       <trans-unit id="j_5_uKl" resname="No image was uploaded.">
         <source>No image was uploaded.</source>
@@ -9949,8 +9957,8 @@
         <source>The board</source>
         <target state="translated">Het bestuur</target>
       </trans-unit>
-      <trans-unit id="BuKIXDx" resname="The board and status drops are derived from the register and read-only; their membership follows the projection. A push failure leaves the last sync timestamp stale; the worker records the error text in its failed transport and the logs.">
-        <source>The board and status drops are derived from the register and read-only; their membership follows the projection. A push failure leaves the last sync timestamp stale; the worker records the error text in its failed transport and the logs.</source>
+      <trans-unit id="y8jYNCh" resname="The board and status groups are derived from the register and read-only; their membership follows the projection. A push failure leaves the last sync timestamp stale; the worker records the error text in its failed transport and the logs.">
+        <source>The board and status groups are derived from the register and read-only; their membership follows the projection. A push failure leaves the last sync timestamp stale; the worker records the error text in its failed transport and the logs.</source>
         <target state="translated">De bestuurs- en statusgroepen zijn uit het register afgeleid en leesbaar; hun samenstelling volgt de projectie. Een mislukte push laat de tijd van de laatste sync verouderd achter; de worker schrijft de fouttekst weg in zijn mislukte transport en in de logs.</target>
       </trans-unit>
       <trans-unit id="CAN_eWO" resname="The board did not agree to this question. Rewrite it below and it goes back to them with what they refused alongside it.">
@@ -10065,9 +10073,9 @@
         <source>The cover is a mosaic of the album's photos. Regenerate it after adding or removing photos; it updates here automatically once ready.</source>
         <target state="translated">De omslag is een mozaïek van de foto's in het album. Genereer deze opnieuw na het toevoegen of verwijderen van foto's; zodra hij klaar is, wordt hij hier automatisch bijgewerkt.</target>
       </trans-unit>
-      <trans-unit id="nyjZsAb" resname="The custom SCIM groups of a body are managed by its keyholders — the chair and the secretary — and by the administrators. The local-only drops are derived from the register and are read-only.">
-        <source>The custom SCIM groups of a body are managed by its keyholders — the chair and the secretary — and by the administrators. The local-only drops are derived from the register and are read-only.</source>
-        <target state="translated">De aangepaste SCIM-groepen van een orgaan worden beheerd door de sleutelrechthebbenden — de voorzitter en de secretaris — en door de beheerders. De alleen-lokale groepen worden uit het register afgeleid en zijn leesbaar.</target>
+      <trans-unit id="lQf8uew" resname="The custom SCIM groups of a body are managed by its keyholders (the chair and the secretary) and by the administrators. The derived groups come from the register and are read-only.">
+        <source>The custom SCIM groups of a body are managed by its keyholders (the chair and the secretary) and by the administrators. The derived groups come from the register and are read-only.</source>
+        <target state="translated">De aangepaste SCIM-groepen van een orgaan worden beheerd door de sleutelrechthebbenden (de voorzitter en de secretaris) en door de beheerders. De afgeleide groepen komen uit het register en zijn leesbaar.</target>
       </trans-unit>
       <trans-unit id="A6uQCCE" resname="The data export you asked for is ready.">
         <source>The data export you asked for is ready.</source>
@@ -10213,10 +10221,6 @@
         <source>The full sync has been dispatched to the worker queue.</source>
         <target>De volledige synchronisatie is naar de worker-queue verzonden.</target>
       </trans-unit>
-      <trans-unit id="hlFLleD" resname="The group goes with its membership. The object on the SCIM source is kept, and the nightly reconciliation reports it as an orphan rather than deleting it.">
-        <source>The group goes with its membership. The object on the SCIM source is kept, and the nightly reconciliation reports it as an orphan rather than deleting it.</source>
-        <target state="translated">De groep gaat met haar samenstelling mee. Het object op de SCIM-bron blijft behouden, en de nachtelijke reconciliatie meldt het als weesobject in plaats van het te verwijderen.</target>
-      </trans-unit>
       <trans-unit id="tlZSVhx" resname="The group has been created.">
         <source>The group has been created.</source>
         <target state="translated">De groep is aangemaakt.</target>
@@ -10228,6 +10232,10 @@
       <trans-unit id="rDGyiO1" resname="The group has been saved.">
         <source>The group has been saved.</source>
         <target state="translated">De groep is opgeslagen.</target>
+      </trans-unit>
+      <trans-unit id="curVJBL" resname="The group is named with the body prefix, in capitals, for example:">
+        <source>The group is named with the body prefix, in capitals, for example:</source>
+        <target state="translated">De naam van de groep krijgt het voorvoegsel van het orgaan en hoofdletters, bijvoorbeeld:</target>
       </trans-unit>
       <trans-unit id="o3N.0Uq" resname="The image to crop">
         <source>The image to crop</source>
@@ -10296,10 +10304,6 @@
       <trans-unit id="GE3WikR" resname="The link emailed to %email% stops working and no account is created.">
         <source>The link emailed to %email% stops working and no account is created.</source>
         <target state="translated">De link die naar %email% gemaild is werkt niet meer en er wordt geen account aangemaakt.</target>
-      </trans-unit>
-      <trans-unit id="DRVa5o3" resname="The local-only drops are derived from the register on every push and cannot be edited here. Custom groups store their membership and are pushed as it stands.">
-        <source>The local-only drops are derived from the register on every push and cannot be edited here. Custom groups store their membership and are pushed as it stands.</source>
-        <target state="translated">De alleen-lokale groepen worden bij elke push uit het register afgeleid en kunnen hier niet worden bewerkt. Aangepaste groepen bewaren hun samenstelling en worden zoals die is gepusht.</target>
       </trans-unit>
       <trans-unit id="jD2rvOx" resname="The logo could not be stored, so the previous one is still in use.">
         <source>The logo could not be stored, so the previous one is still in use.</source>

@@ -18,13 +18,13 @@ use function sprintf;
 
 /**
  * Deletes the users and groups the sync manages from the SCIM source, so a re-seed starts from
- * an empty source. `make seed` calls it; only the objects the sync's own scheme names are
- * touched — the accounts are the m-number users, the groups the ones with a radix external id —
+ * an empty source. `make seed` calls it; only the objects matching the sync's own scheme are
+ * touched (the accounts are the m-number users, the groups the ones with a radix external id),
  * so the source's own admin and service account survive.
  *
- * Deletion is the hard delete the pinned source performs. The local link table is dropped with
- * the schemas by `make seed` itself; a standalone run's stale links are repaired by the
- * reconciliation, which drops a link whose remote object is gone.
+ * Deletion is the hard delete the pinned source performs. The SCIM ids live on the entities they
+ * identify: `make seed` drops the schemas with them, and after a standalone run an id whose
+ * remote object is gone is dropped on that object's next push.
  */
 #[AsCommand(
     name: 'app:scim:clear',

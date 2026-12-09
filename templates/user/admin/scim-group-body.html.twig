@@ -7,7 +7,7 @@
         <a href="{{ path('admin/scim-sync/groups') }}">{{ 'Groups'|trans }}</a>
     </li>
     <li class="breadcrumb-item active" aria-current="page">
-        {{ organ.abbr }} — {{ organ.name }}
+        {{ organ.abbr }} &middot; {{ organ.name }}
     </li>
 {% endblock %}
 
@@ -15,7 +15,7 @@
     <div class="row">
         <div class="col-md-12">
             <p class="text-muted">
-                {{ 'The local-only drops are derived from the register on every push and cannot be edited here. Custom groups store their membership and are pushed as it stands.'|trans }}
+                {{ 'Derived groups take their membership from the register on every push and cannot be edited here. Custom groups store their membership and are pushed as it stands.'|trans }}
             </p>
         </div>
     </div>
@@ -24,7 +24,7 @@
         <div class="col-lg-7">
             <div class="panel h-100">
                 <div class="panel-heading">
-                    <h3 class="mb-0">{{ 'Local-only drops'|trans }}</h3>
+                    <h3 class="mb-0">{{ 'Derived groups'|trans }}</h3>
                 </div>
                 <div class="panel-body">
                     <div class="table-responsive">
@@ -37,13 +37,13 @@
                                 </tr>
                             </thead>
                             <tbody>
-                                {% for drop in localDrops %}
+                                {% for group in derivedGroups %}
                                     <tr>
-                                        <td><code>{{ drop.displayName }}</code></td>
-                                        <td class="text-end">{{ drop.memberCount }}</td>
+                                        <td><code>{{ group.displayName }}</code></td>
+                                        <td class="text-end">{{ group.memberCount }}</td>
                                         <td>
-                                            {% if drop.scimSyncedAt %}
-                                                <small>{{ drop.scimSyncedAt|date('Y-m-d H:i') }}</small>
+                                            {% if group.scimSyncedAt %}
+                                                <small>{{ group.scimSyncedAt|date('Y-m-d H:i') }}</small>
                                             {% else %}
                                                 <small class="text-muted">{{ 'Never'|trans }}</small>
                                             {% endif %}
@@ -99,6 +99,10 @@
                     {% if mayManage and form is not null %}
                         <hr>
                         <h4 class="mt-3">{{ 'New custom group'|trans }}</h4>
+                        <p class="text-muted small">
+                            {{ 'The group is named with the body prefix, in capitals, for example:'|trans }}
+                            <code>BODY_{{ organ.abbr }}_POWER</code>
+                        </p>
                         {{ form_start(form) }}
                             {{ form_row(form.displayName) }}
                             <button type="submit" class="btn btn-gewis-primary">

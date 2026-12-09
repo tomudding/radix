@@ -114,7 +114,7 @@ final class DatabaseDeletionListenerTest extends TestCase
 
         // The account of a member the register no longer holds is the reconciliation's job, from
         // the source's own listing: no user sync is dispatched. The groups the member was in are
-        // synced so they drop them at once.
+        // synced so the member is removed from them at once.
         self::assertSame(
             [],
             $userLidnrs,

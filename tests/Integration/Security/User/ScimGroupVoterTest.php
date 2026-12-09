@@ -20,10 +20,10 @@ use function in_array;
 use function sprintf;
 
 /**
- * The body's keyholders — the chair and the secretary — and the administrators manage the body's
- * custom SCIM groups. A member may hold several seats in one body, so the vote scans every
- * installation of the body rather than stopping at the first; a member of one body holds no vote
- * over another.
+ * The body's keyholders (the chair and the secretary) and the administrators manage the body's
+ * custom SCIM groups. A member can be installed in several functions of one body, so the vote
+ * scans every installation of the body rather than stopping at the first; a member of one body
+ * has no vote over another.
  */
 final class ScimGroupVoterTest extends DatabaseTestCase
 {
@@ -184,7 +184,7 @@ final class ScimGroupVoterTest extends DatabaseTestCase
     {
         $group = new Group(
             displayName: 'Study group',
-            localOnly: false,
+            derived: false,
             organ: $this->anOrgan(),
         );
         $this->entityManager->persist($group);
@@ -216,8 +216,8 @@ final class ScimGroupVoterTest extends DatabaseTestCase
     }
 
     /**
-     * A current installation in a body whose member holds no chair or secretary seat there: the
-     * member may see the body's drops but not manage its custom groups.
+     * A current installation in a body where the member is neither chair nor secretary: the
+     * member may view the body's derived groups but not manage its custom groups.
      */
     private function anOrdinaryInstallation(): OrganMember
     {

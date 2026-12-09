@@ -7,11 +7,11 @@ namespace App\Entity\User\Enums;
 use App\Entity\Database\Enums\MembershipTypes;
 
 /**
- * The status drop a {@see \App\Entity\User\Group} derives its membership from.
+ * The status group a {@see \App\Entity\User\Group} derives its membership from.
  *
- * A status drop is either one membership type on its own, or one of the fixed drops: the formal
- * classes together, the graduates together, and the keyholders. The membership types are the
- * ledger's, so the value of a type case is exactly the value of the type it names.
+ * A status group is either one membership type on its own, or one of the fixed groups: the
+ * formal classes together, the graduates together, and the keyholders. The membership types are
+ * the ledger's, so the value of a type case is exactly the value of the type it names.
  */
 enum ScimGroupStatus: string
 {
@@ -24,7 +24,7 @@ enum ScimGroupStatus: string
     case Honorary = 'honorary';
 
     /**
-     * The membership type this status names, or null for the fixed drops.
+     * The membership type this status names, or null for the fixed groups.
      */
     public function membershipType(): ?MembershipTypes
     {

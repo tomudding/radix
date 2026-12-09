@@ -28,8 +28,8 @@ use function sprintf;
 
 /**
  * The register writes the dispatcher reacts to: a key grant or withdrawal dispatches the fixed
- * keyholders group, a board installation the current and recent drops plus the function drop of
- * the seat it fills, and every message carries the group's source key.
+ * keyholders group, a board installation the current and recent groups plus the group of the
+ * board function it fills, and every message carries the group's source key.
  */
 #[CoversClass(ScimSyncDispatcher::class)]
 final class ScimSyncDispatcherTest extends DatabaseTestCase

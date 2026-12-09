@@ -32,8 +32,8 @@ use Symfony\Contracts\Translation\TranslatorInterface;
 use function array_values;
 
 /**
- * The body's groups page and the custom groups on it: the drops listed read-only, the custom
- * groups created, renamed, given members and deleted, and the sync dispatched for every change.
+ * The body's groups page and the custom groups on it: the derived groups listed read-only, the
+ * custom groups created, renamed, given members and deleted, and the sync dispatched for every change.
  *
  * The actions are invoked directly with the current user set on the token storage, as the sync
  * page's test does: the HTTP boundary itself is left to the browser-level suite.
@@ -76,7 +76,7 @@ final class ScimGroupControllerTest extends DatabaseTestCase
         );
     }
 
-    public function testTheBodyPageListsTheDropsAndTheCustomGroups(): void
+    public function testTheBodyPageListsTheDerivedGroupsAndTheCustomGroups(): void
     {
         $this->authenticate(8000);
         $this->pushRequestWithSession();
@@ -92,7 +92,7 @@ final class ScimGroupControllerTest extends DatabaseTestCase
             $response->getStatusCode(),
         );
         self::assertStringContainsString(
-            'Local-only drops',
+            'Derived groups',
             (string) $response->getContent(),
         );
         self::assertStringContainsString(
@@ -131,10 +131,10 @@ final class ScimGroupControllerTest extends DatabaseTestCase
         );
         $group = $groups[0];
         self::assertSame(
-            'Study group',
+            'BODY_' . $keyholder->organ->abbr . '_STUDY GROUP',
             $group->displayName,
         );
-        self::assertFalse($group->localOnly);
+        self::assertFalse($group->derived);
         self::assertSame(
             'GROUP:' . $group->id,
             $group->sourceKey,
@@ -347,7 +347,7 @@ final class ScimGroupControllerTest extends DatabaseTestCase
     {
         $group = new Group(
             displayName: 'Study group',
-            localOnly: false,
+            derived: false,
             organ: $organ,
         );
         $this->entityManager->persist($group);

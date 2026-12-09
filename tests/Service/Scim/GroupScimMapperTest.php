@@ -10,7 +10,7 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * The group mapper is deliberately thin: it passes the group through, sorts the membership so
- * the payload does not depend on read order, and the tests pin the rules that matter — the
+ * the payload does not depend on read order, and the tests pin the rules that matter: the
  * stable externalId travels on every group, and the membership is remote ids only.
  */
 final class GroupScimMapperTest extends TestCase

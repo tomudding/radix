@@ -17,7 +17,7 @@ use function is_array;
 
 /**
  * The full SCIM lifecycle against a real, throwaway source: create, update, group membership
- * both ways, disable and delete — plus adoption on a duplicate create and the safety baseline
+ * both ways, disable and delete, plus adoption on a duplicate create and the safety baseline
  * around the source's own admin account.
  *
  * `DnsSensitive` lifts the bridge's DNS mock for the `App` namespace, because these tests make

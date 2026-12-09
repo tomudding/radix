@@ -9,9 +9,9 @@ use App\Service\Scim\UserScimSource;
 use PHPUnit\Framework\TestCase;
 
 /**
- * The mapper is where the conventions live — the `m` prefix that keeps pushed names clear of the
+ * The mapper is where the conventions live: the `m` prefix that keeps pushed names clear of the
  * Authentik's own users, the member number as externalId, the association alias as the primary
- * email and the member's private address as the `home` email — so every one of them is pinned here
+ * email and the member's private address as the `home` email. Every one of them is pinned here
  * rather than assumed by the tests that use the mapper.
  */
 final class UserScimMapperTest extends TestCase
