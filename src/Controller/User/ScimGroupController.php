@@ -36,7 +36,8 @@ use function count;
  * The custom SCIM groups of a body: the body's local-only drops listed read-only — their
  * membership is derived from the register, and there is nothing to track — and the custom groups
  * fully managed, with their membership. The body's keyholders (chair and secretary) and the
- * administrators manage; every other member sees the drops.
+ * administrators manage; every other member sees the drops. An abrogated body takes no new
+ * custom groups: its groups are the membership frozen at the abrogation, and no one adds more.
  *
  * The page only dispatches; the handlers do the work on the SCIM transport, so a save returns
  * before the source has answered. Deleting a custom group leaves its object on the source in
@@ -98,7 +99,12 @@ class ScimGroupController extends AbstractController
         );
 
         $form = null;
-        if ($mayManage) {
+        // An abrogated body takes no new custom groups, for anyone: its groups are the
+        // membership frozen at the abrogation.
+        if (
+            $mayManage
+            && null === $organ->abrogationDate
+        ) {
             $group = new Group(
                 displayName: '',
                 localOnly: false,

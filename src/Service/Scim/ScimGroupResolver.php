@@ -39,7 +39,8 @@ use function substr;
  *
  * A body's membership is its active members while it is active and its members at the abrogation
  * date once abrogated; a fraternity's inactive seat is a separate drop. A body function group
- * holds the current officeholders of one function. A board drop is either one association year's
+ * holds the current officeholders of one function, and only while the body is active: an
+ * abrogated body keeps its membership drops alone. A board drop is either one association year's
  * board, the board in office or the last six boards together; a status group is the active
  * members of one membership type, or the formal classes together and the active graduates. The
  * mapping is read straight off the projection, so whatever a dispatch or a reconciliation feeds
@@ -113,7 +114,8 @@ final class ScimGroupResolver
     /**
      * Every local-only group source key the projection has, for a full sync or a reconciliation:
      * the bodies (active and abrogated, by foundation hash), the inactive drop of a fraternity,
-     * every body function that ever had an officeholder, the board drops and the status drops.
+     * every body function of an active body that ever had an officeholder, the board drops and
+     * the status drops.
      * The reconciliation walks this so a group that a write never touched is still brought in
      * line.
      *
@@ -144,8 +146,9 @@ final class ScimGroupResolver
     }
 
     /**
-     * The group source keys a body owns: its active group, its inactive group where the body has
-     * one, and every function the body ever used. A single-body push brings all of them along.
+     * The group source keys a body owns: its membership group, its inactive group where the body
+     * has one, and — while the body is active — every function it ever used. An abrogated body
+     * owns no function groups. A single-body push brings all of them along.
      *
      * @return list<string>
      */
@@ -161,6 +164,10 @@ final class ScimGroupResolver
         ];
         if ($organ->type->allowsInactiveMembers()) {
             $keys[] = $foundationHash . self::BODY_INACTIVE_SUFFIX;
+        }
+
+        if (null !== $organ->abrogationDate) {
+            return $keys;
         }
 
         foreach ($this->organMemberRepository->findFunctionsByOrgan((int) $organ->id) as $function) {
@@ -509,7 +516,10 @@ final class ScimGroupResolver
 
         foreach ($this->organMemberRepository->findAllFunctionRefsByOrgan() as $organId => $functions) {
             $hash = $organRefs[$organId]['hash'] ?? null;
-            if (null === $hash) {
+            if (
+                null === $hash
+                || $organRefs[$organId]['abrogated']
+            ) {
                 continue;
             }
 
@@ -650,7 +660,8 @@ final class ScimGroupResolver
 
     /**
      * The current officeholders of one function within a body. The source key is the body's
-     * foundation hash followed by the function's Dutch value.
+     * foundation hash followed by the function's Dutch value. An abrogated body has no function
+     * groups, so a function key of an abrogated body resolves to no group.
      */
     private function bodyFunctionGroup(string $sourceKey): ?ResolvedScimGroup
     {
@@ -676,30 +687,23 @@ final class ScimGroupResolver
         }
 
         $organ = $this->organRepository->findByFoundationHash($foundationHash);
-        if (null === $organ) {
+        if (
+            null === $organ
+            || null !== $organ->abrogationDate
+        ) {
             return null;
         }
 
-        $abrogationYear = null === $organ->abrogationDate
-            ? null
-            : (int) $organ->abrogationDate->format('Y');
         $key = ScimGroupKey::bodyFunction(
             $organ->abbr,
             $foundationHash,
             $function,
-            $abrogationYear,
         );
 
-        $memberLidnrs = null === $organ->abrogationDate
-            ? $this->organMemberRepository->findCurrentMemberLidnrs(
-                (int) $organ->id,
-                $function,
-            )
-            : $this->organMemberRepository->findMemberLidnrsByDate(
-                (int) $organ->id,
-                $organ->abrogationDate,
-                $function,
-            );
+        $memberLidnrs = $this->organMemberRepository->findCurrentMemberLidnrs(
+            (int) $organ->id,
+            $function,
+        );
 
         return new ResolvedScimGroup(
             displayName: $key->displayName,
@@ -894,11 +898,12 @@ final class ScimGroupResolver
     }
 
     /**
-     * Every body the projection holds, with the foundation hash and whether its type has the
-     * inactive seat. A body that was never written to after a dispatch still has a group on the
-     * source, which is why the reconciliation walks this complete set.
+     * Every body the projection holds, with the foundation hash, whether its type has the
+     * inactive seat, and whether it is abrogated. A body that was never written to after a
+     * dispatch still has a group on the source, which is why the reconciliation walks this
+     * complete set.
      *
-     * @return array<int, array{hash: string, allowsInactive: bool}>
+     * @return array<int, array{hash: string, allowsInactive: bool, abrogated: bool}>
      */
     private function organRefs(): array
     {
@@ -906,6 +911,7 @@ final class ScimGroupResolver
             ->select(
                 'o.id AS id',
                 'o.type AS type',
+                'o.abrogationDate AS abrogationDate',
                 'f.meeting_type AS meetingType',
                 'f.meeting_number AS meetingNumber',
                 'f.decision_point AS decisionPoint',
@@ -930,6 +936,7 @@ final class ScimGroupResolver
                     (int) $row['sequence'],
                 ),
                 'allowsInactive' => OrganTypes::from((string) $row['type'])->allowsInactiveMembers(),
+                'abrogated' => null !== $row['abrogationDate'],
             ];
         }
 

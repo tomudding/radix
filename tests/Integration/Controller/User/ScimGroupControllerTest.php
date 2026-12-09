@@ -157,6 +157,48 @@ final class ScimGroupControllerTest extends DatabaseTestCase
         );
     }
 
+    public function testAnAbrogatedBodyTakesNoNewCustomGroups(): void
+    {
+        $organs = self::getContainer()->get(OrganRepository::class)->findAbrogated();
+        self::assertNotEmpty(
+            $organs,
+            'The seed must have an abrogated body.',
+        );
+        $organ = $organs[0];
+
+        // An administrator passes the voter; the abrogation is what refuses the group.
+        $this->authenticate(8000);
+        $this->pushRequestWithSession();
+
+        $request = $this->postFormRequest(
+            '/admin/scim-sync/bodies/' . $organ->id . '/groups',
+            'scim_custom_group',
+            [
+                'displayName' => 'Study group',
+            ],
+        );
+
+        $response = $this->controller()->body(
+            $request,
+            $organ,
+        );
+
+        self::assertSame(
+            200,
+            $response->getStatusCode(),
+        );
+        self::assertSame(
+            [],
+            self::getContainer()->get(GroupRepository::class)->findCustomByOrgan(
+                $organ,
+            ),
+        );
+        self::assertSame(
+            [],
+            $this->dispatched,
+        );
+    }
+
     public function testAKeyholderRenamesACustomGroupAndTheSyncIsDispatched(): void
     {
         $keyholder = $this->aKeyholder();

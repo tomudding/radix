@@ -15,6 +15,7 @@ use App\Repository\Decision\BoardMemberRepository;
 use App\Repository\Decision\KeyholderRepository;
 use App\Repository\Decision\MemberRepository;
 use App\Repository\Decision\OrganMemberRepository;
+use App\Repository\Decision\OrganRepository;
 use App\Service\Scim\ScimGroupResolver;
 use App\Tests\Integration\DatabaseTestCase;
 use DateTimeImmutable;
@@ -217,6 +218,68 @@ final class ScimGroupResolverTest extends DatabaseTestCase
         self::assertContains(
             $chair->member->lidnr,
             $group->memberLidnrs,
+        );
+    }
+
+    public function testAnAbrogatedBodyHasNoFunctionGroups(): void
+    {
+        $organ = null;
+        foreach (self::getContainer()->get(OrganRepository::class)->findAbrogated() as $candidate) {
+            $hasFunction = false;
+            foreach (
+                self::getContainer()->get(OrganMemberRepository::class)->findFunctionsByOrgan(
+                    (int) $candidate->id,
+                ) as $function
+            ) {
+                if ($function->isAdministrative()) {
+                    continue;
+                }
+
+                $hasFunction = true;
+                break;
+            }
+
+            if ($hasFunction) {
+                $organ = $candidate;
+
+                break;
+            }
+        }
+
+        self::assertNotNull(
+            $organ,
+            'The seed must have an abrogated body with installations.',
+        );
+
+        $resolver = self::getContainer()->get(ScimGroupResolver::class);
+        $hash = $organ->foundation->getHash();
+
+        // The body itself still resolves: its membership is frozen at the abrogation date.
+        self::assertNotNull(
+            $resolver->resolve(
+                $hash,
+            ),
+        );
+
+        $chairKey = ScimGroupResolver::bodyFunctionKey(
+            $hash,
+            InstallationFunctions::Chair,
+        );
+        self::assertNotContains(
+            $chairKey,
+            $resolver->refsForBody(
+                $hash,
+            ),
+            'An abrogated body owns no function groups.',
+        );
+        self::assertNull(
+            $resolver->resolve(
+                $chairKey,
+            ),
+        );
+        self::assertNotContains(
+            $chairKey,
+            $resolver->allSourceKeys(),
         );
     }
 

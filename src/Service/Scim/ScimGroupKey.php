@@ -129,31 +129,22 @@ final readonly class ScimGroupKey
     }
 
     /**
-     * A function held within a body. The external identifier keeps the function's Dutch value, the
-     * stable identity the decisions carry; the display name uses the English case name, like the
-     * board function drops.
+     * A function held within a body. The drop exists only while the body is active: an abrogated
+     * body has no function groups, so there is no HIST_ variant here. The external identifier
+     * keeps the function's Dutch value, the stable identity the decisions carry; the display name
+     * uses the English case name, like the board function drops.
      */
     public static function bodyFunction(
         string $abbr,
         string $foundationHash,
         InstallationFunctions $function,
-        ?int $abrogationYear = null,
     ): self {
-        $name = $function->name;
-
         return new self(
-            displayName: null === $abrogationYear
-                ? sprintf(
-                    'BODY_%s_%s',
-                    $abbr,
-                    $name,
-                )
-                : sprintf(
-                    'HIST_BODY_%s_%s (%d)',
-                    $abbr,
-                    $name,
-                    $abrogationYear,
-                ),
+            displayName: sprintf(
+                'BODY_%s_%s',
+                $abbr,
+                $function->name,
+            ),
             externalId: 'BODY:' . $foundationHash . ':' . $function->value,
         );
     }
