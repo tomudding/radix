@@ -594,10 +594,13 @@ final class AuthentikScimClientTest extends TestCase
         );
 
         try {
-            iterator_to_array(
-                $client->listUsers(),
-                false,
-            );
+            // The walk is consumed without collecting: the cap throws long before the end, and
+            // holding every user of the ten thousand pages would spend memory the suite cannot.
+            $seen = 0;
+            foreach ($client->listUsers() as $user) {
+                ++$seen;
+            }
+
             self::fail('expected a ScimException');
         } catch (ScimException $exception) {
             self::assertStringContainsString(

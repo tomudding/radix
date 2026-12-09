@@ -4,15 +4,15 @@ declare(strict_types=1);
 
 namespace App\Tests\MessageHandler\Scim;
 
-use App\Entity\User\Enums\ScimLocalTypes;
-use App\Entity\User\ScimRemoteLink;
+use App\Entity\User\Group;
 use App\Exception\Scim\ScimNotFoundException;
 use App\Message\Scim\SyncGroupMessage;
 use App\Message\Scim\SyncUserMessage;
 use App\MessageHandler\Scim\SyncGroupHandler;
+use App\Repository\Decision\MemberRepository;
 use App\Repository\Decision\OrganMemberRepository;
 use App\Repository\Decision\OrganRepository;
-use App\Repository\User\ScimRemoteLinkRepository;
+use App\Repository\User\GroupRepository;
 use App\Service\Scim\GroupScimMapper;
 use App\Service\Scim\ScimGroupResolver;
 use App\Tests\Integration\DatabaseTestCase;
@@ -22,8 +22,8 @@ use Symfony\Component\Messenger\MessageBusInterface;
 
 use function array_diff;
 use function array_map;
+use function array_slice;
 use function array_values;
-use function sort;
 
 /**
  * @covers \App\MessageHandler\Scim\SyncGroupHandler
@@ -61,14 +61,16 @@ final class SyncGroupHandlerTest extends DatabaseTestCase
 
     public function testItCreatesTheActiveBodyGroupWithTheCurrentMembers(): void
     {
-        foreach ($this->organMemberRepository()->findCurrentMemberLidnrs(self::ORGAN) as $lidnr) {
-            $this->seedUserLink($lidnr);
-        }
+        $this->seedScimIds(
+            $this->organMemberRepository()->findCurrentMemberLidnrs(self::ORGAN),
+        );
 
         $this->handler()->__invoke($this->bodyMessage());
 
         self::assertSame(
-            ['createGroup'],
+            [
+                'createGroup',
+            ],
             $this->client->calls,
         );
         self::assertCount(
@@ -88,33 +90,32 @@ final class SyncGroupHandlerTest extends DatabaseTestCase
             'BODY:' . $organ->foundation->getHash(),
             $group->externalId,
         );
-
-        $expectedMembers = array_map(
-            static fn (int $lidnr): string => 'user-remote-' . $lidnr,
-            $this->organMemberRepository()->findCurrentMemberLidnrs(self::ORGAN),
+        self::assertEqualsCanonicalizing(
+            array_map(
+                static fn (int $lidnr): string => 'user-remote-' . $lidnr,
+                $this->organMemberRepository()->findCurrentMemberLidnrs(self::ORGAN),
+            ),
+            $group->memberRemoteIds,
         );
-        $sentMembers = $group->memberRemoteIds;
-        sort($expectedMembers);
-        sort($sentMembers);
+
+        $row = $this->row();
+        self::assertNotNull($row);
+        self::assertTrue($row->localOnly);
         self::assertSame(
-            $expectedMembers,
-            $sentMembers,
+            $this->bodyHash(),
+            $row->sourceKey,
         );
-
-        $link = $this->link();
-        self::assertNotNull($link);
         self::assertSame(
             'group-remote-1',
-            $link->remoteId,
+            $row->scimId,
         );
-        self::assertNotNull($link->payloadHash);
-        self::assertNull($link->lastError);
+        self::assertNotNull($row->scimSyncedAt);
     }
 
-    public function testItDispatchesUserSyncsAndDefersWhenAMemberHasNoLink(): void
+    public function testItDispatchesUserSyncsAndDefersWhenAMemberHasNoScimId(): void
     {
         $lidnrs = $this->organMemberRepository()->findCurrentMemberLidnrs(self::ORGAN);
-        $this->seedUserLink(array_values($lidnrs)[0]);
+        $this->seedScimIds([array_values($lidnrs)[0]]);
 
         $this->handler()->__invoke($this->bodyMessage());
 
@@ -122,7 +123,6 @@ final class SyncGroupHandlerTest extends DatabaseTestCase
             [],
             $this->client->calls,
         );
-        self::assertNull($this->link());
 
         $expected = array_map(
             static fn (int $lidnr): SyncUserMessage => new SyncUserMessage($lidnr),
@@ -132,97 +132,54 @@ final class SyncGroupHandlerTest extends DatabaseTestCase
             $expected,
             $this->dispatched,
         );
+
+        // The row is created on the first push even when the membership defers: it carries the
+        // sync state the group will need once the members have their ids.
+        $row = $this->row();
+        self::assertNotNull($row);
+        self::assertNull($row->scimId);
+        self::assertNull($row->scimSyncedAt);
     }
 
-    public function testItProbesTheSourceWithoutPushingWhenThePayloadIsUnchanged(): void
+    public function testItPushesTheFullStateOnEveryDispatch(): void
     {
-        foreach ($this->organMemberRepository()->findCurrentMemberLidnrs(self::ORGAN) as $lidnr) {
-            $this->seedUserLink($lidnr);
-        }
+        $this->seedScimIds(
+            $this->organMemberRepository()->findCurrentMemberLidnrs(self::ORGAN),
+        );
 
         $handler = $this->handler();
         $handler->__invoke($this->bodyMessage());
-
-        // The source reports exactly the local membership: the probe finds no delta, and the
-        // unchanged payload is not pushed again.
-        $this->client->reportedMembership = $this->memberRemoteIds();
         $this->client->calls = [];
-        $this->client->patches = [];
 
-        $handler->__invoke($this->bodyMessage());
-
-        self::assertSame(
-            ['patchGroupMembers'],
-            $this->client->calls,
-        );
-        self::assertSame(
-            [],
-            $this->client->patches,
-        );
-    }
-
-    public function testItPatchesOnlyTheDelta(): void
-    {
-        foreach ($this->organMemberRepository()->findCurrentMemberLidnrs(self::ORGAN) as $lidnr) {
-            $this->seedUserLink($lidnr);
-        }
-
-        $handler = $this->handler();
-        $handler->__invoke($this->bodyMessage());
-
-        // A member the source holds without a local write: the probe reports it, and only the
-        // removal patch follows.
-        $this->client->reportedMembership = [
-            'group-stranger',
-            ...$this->memberRemoteIds(),
-        ];
-        $this->client->calls = [];
-        $this->client->patches = [];
-
+        // Nothing is skipped: the push is idempotent and the source may have changed what it
+        // holds, so the second dispatch updates the full state again.
         $handler->__invoke($this->bodyMessage());
 
         self::assertSame(
             [
-                'patchGroupMembers',
-                'patchGroupMembers',
+                'updateGroup',
             ],
             $this->client->calls,
         );
-        self::assertSame(
-            [
-                [
-                    [],
-                    ['group-stranger'],
-                ],
-            ],
-            $this->client->patches,
-        );
-
-        $link = $this->link();
-        self::assertNotNull($link);
         self::assertSame(
             'group-remote-1',
-            $link->remoteId,
+            $this->row()?->scimId,
         );
     }
 
     public function testItRecreatesWhenTheRemoteGroupVanished(): void
     {
-        foreach ($this->organMemberRepository()->findCurrentMemberLidnrs(self::ORGAN) as $lidnr) {
-            $this->seedUserLink($lidnr);
-        }
-
-        $link = new ScimRemoteLink(
-            ScimLocalTypes::Body,
-            $this->bodyHash(),
-            'group-remote-old',
+        $this->seedScimIds(
+            $this->organMemberRepository()->findCurrentMemberLidnrs(self::ORGAN),
         );
-        $link->payloadHash = 'a-stale-hash';
-        $this->entityManager->persist($link);
-        $this->entityManager->flush();
-        $this->client->updateGroupFailure = new ScimNotFoundException('PUT /Groups/group-remote-old');
 
-        $this->handler()->__invoke($this->bodyMessage());
+        $handler = $this->handler();
+        $handler->__invoke($this->bodyMessage());
+
+        $this->client->updateGroupFailure = new ScimNotFoundException('PUT /Groups/group-remote-1');
+        $this->client->calls = [];
+
+        $handler->__invoke($this->bodyMessage());
 
         self::assertSame(
             [
@@ -233,36 +190,104 @@ final class SyncGroupHandlerTest extends DatabaseTestCase
         );
         self::assertSame(
             'group-remote-1',
-            $this->link()?->remoteId,
+            $this->row()?->scimId,
         );
     }
 
-    public function testItRecreatesWhenTheProbeFindsTheGroupGone(): void
+    public function testItPushesTheCustomGroupWithItsStoredMembership(): void
     {
-        foreach ($this->organMemberRepository()->findCurrentMemberLidnrs(self::ORGAN) as $lidnr) {
-            $this->seedUserLink($lidnr);
-        }
+        $lidnrs = array_slice(
+            $this->organMemberRepository()->findCurrentMemberLidnrs(self::ORGAN),
+            0,
+            2,
+        );
+        $this->seedScimIds($lidnrs);
+        $group = $this->aCustomGroup($lidnrs);
 
-        $handler = $this->handler();
-        $handler->__invoke($this->bodyMessage());
-
-        $this->client->patchGroupMembersFailure = new ScimNotFoundException('PATCH /Groups/group-remote-1');
-        $this->client->calls = [];
-
-        $handler->__invoke($this->bodyMessage());
+        $this->handler()->__invoke(new SyncGroupMessage(
+            (string) $group->sourceKey,
+        ));
 
         self::assertSame(
             [
-                'patchGroupMembers',
                 'createGroup',
             ],
             $this->client->calls,
         );
-        $link = $this->link();
-        self::assertNotNull($link);
+        $pushed = $this->client->createdGroups[0];
+        self::assertSame(
+            'Study group',
+            $pushed->displayName,
+        );
+        self::assertSame(
+            'GROUP:' . $group->id,
+            $pushed->externalId,
+        );
+        self::assertEqualsCanonicalizing(
+            array_map(
+                static fn (int $lidnr): string => 'user-remote-' . $lidnr,
+                $lidnrs,
+            ),
+            $pushed->memberRemoteIds,
+        );
+
         self::assertSame(
             'group-remote-1',
-            $link->remoteId,
+            $this->groupRepository()->find($group->id)?->scimId,
+        );
+    }
+
+    public function testItDefersTheCustomGroupWhenAMemberHasNoScimId(): void
+    {
+        $lidnrs = $this->organMemberRepository()->findCurrentMemberLidnrs(self::ORGAN);
+        $group = $this->aCustomGroup(
+            array_slice(
+                $lidnrs,
+                0,
+                2,
+            ),
+        );
+
+        $this->handler()->__invoke(new SyncGroupMessage(
+            (string) $group->sourceKey,
+        ));
+
+        self::assertSame(
+            [],
+            $this->client->calls,
+        );
+        self::assertEquals(
+            array_map(
+                static fn (int $lidnr): SyncUserMessage => new SyncUserMessage($lidnr),
+                array_slice(
+                    $lidnrs,
+                    0,
+                    2,
+                ),
+            ),
+            $this->dispatched,
+        );
+    }
+
+    public function testItSkipsAKeyThatNamesNoGroup(): void
+    {
+        $handler = $this->handler();
+
+        // A foundation hash the projection does not hold, and a custom group whose row is gone.
+        $handler->__invoke(new SyncGroupMessage('BV-99999.99999.99999.99999'));
+        $handler->__invoke(new SyncGroupMessage('GROUP:99999'));
+
+        self::assertSame(
+            [],
+            $this->client->calls,
+        );
+        self::assertSame(
+            [],
+            $this->dispatched,
+        );
+        self::assertSame(
+            0,
+            $this->groupRepository()->count([]),
         );
     }
 
@@ -274,19 +299,19 @@ final class SyncGroupHandlerTest extends DatabaseTestCase
             [],
             $this->client->calls,
         );
-        self::assertNull($this->link());
+        self::assertNull($this->row());
     }
 
-    private function handler(
-        bool $scimEnabled = true,
-    ): SyncGroupHandler {
+    private function handler(bool $scimEnabled = true): SyncGroupHandler
+    {
         $container = self::getContainer();
 
         return new SyncGroupHandler(
             $this->client,
             $container->get(GroupScimMapper::class),
             $container->get(ScimGroupResolver::class),
-            $container->get(ScimRemoteLinkRepository::class),
+            $container->get(GroupRepository::class),
+            $container->get(MemberRepository::class),
             $this->entityManager,
             $this->bus,
             self::createStub(LoggerInterface::class),
@@ -295,14 +320,45 @@ final class SyncGroupHandlerTest extends DatabaseTestCase
     }
 
     /**
-     * @return list<string>
+     * @param list<int> $lidnrs
      */
-    private function memberRemoteIds(): array
+    private function seedScimIds(array $lidnrs): void
     {
-        return array_map(
-            static fn (int $lidnr): string => 'user-remote-' . $lidnr,
-            $this->organMemberRepository()->findCurrentMemberLidnrs(self::ORGAN),
+        foreach ($lidnrs as $lidnr) {
+            $member = self::getContainer()->get(MemberRepository::class)->find($lidnr);
+            self::assertNotNull($member);
+            $member->scimId = 'user-remote-' . $lidnr;
+        }
+
+        $this->entityManager->flush();
+    }
+
+    /**
+     * @param list<int> $lidnrs
+     */
+    private function aCustomGroup(array $lidnrs): Group
+    {
+        $organ = self::getContainer()->get(OrganRepository::class)->findOrgan(self::ORGAN);
+        self::assertNotNull($organ);
+
+        $group = new Group(
+            displayName: 'Study group',
+            localOnly: false,
+            organ: $organ,
         );
+        $this->entityManager->persist($group);
+        $this->entityManager->flush();
+
+        $group->sourceKey = 'GROUP:' . $group->id;
+        foreach ($lidnrs as $lidnr) {
+            $member = self::getContainer()->get(MemberRepository::class)->find($lidnr);
+            self::assertNotNull($member);
+            $group->addMember($member);
+        }
+
+        $this->entityManager->flush();
+
+        return $group;
     }
 
     private function bodyHash(): string
@@ -316,7 +372,6 @@ final class SyncGroupHandlerTest extends DatabaseTestCase
     private function bodyMessage(): SyncGroupMessage
     {
         return new SyncGroupMessage(
-            ScimLocalTypes::Body,
             $this->bodyHash(),
         );
     }
@@ -326,23 +381,17 @@ final class SyncGroupHandlerTest extends DatabaseTestCase
         return self::getContainer()->get(OrganMemberRepository::class);
     }
 
-    private function link(): ?ScimRemoteLink
+    private function groupRepository(): GroupRepository
     {
-        return self::getContainer()->get(ScimRemoteLinkRepository::class)->findByLocal(
-            ScimLocalTypes::Body,
-            $this->bodyHash(),
-        );
+        return self::getContainer()->get(GroupRepository::class);
     }
 
-    private function seedUserLink(int $lidnr): void
+    private function row(): ?Group
     {
-        $this->entityManager->persist(
-            new ScimRemoteLink(
-                ScimLocalTypes::User,
-                (string) $lidnr,
-                'user-remote-' . $lidnr,
-            ),
+        return $this->groupRepository()->findOneBy(
+            [
+                'sourceKey' => $this->bodyHash(),
+            ],
         );
-        $this->entityManager->flush();
     }
 }

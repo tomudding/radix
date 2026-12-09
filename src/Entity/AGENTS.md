@@ -9,6 +9,7 @@ The projection is not a cache to bypass, and not a copy to let drift.
 - `App\Service\Decision` writes it.
 - `App\EventListener\Decision\DatabaseUpdateListener` and `DatabaseDeletionListener` keep it level with the ledger as the ledger is written.
 - `app:decision:generate` rebuilds it from the ledger. Run it after a bulk change.
+- The SCIM sync is the one writer outside `App\Service\Decision`: after a successful push it writes `Member.scimId` and `Member.scimSyncedAt` through the application manager. `MemberService::generateMember` never assigns them, so a rebuild keeps them.
 - `App\EventListener\Decision\BulkLoadListener` stands the listeners down while fixtures load.
 - A change to a ledger entity (`src/Entity/Database`) MUST come with the matching change in `src/Entity/Decision` and `src/Service/Decision`.
 - `make sf c=check:database` runs the consistency checks from the Articles of Association and Internal Regulations. Run it after anything that changes decisions or installations; it is the only thing that catches data the regulations forbid.

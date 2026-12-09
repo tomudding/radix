@@ -73,6 +73,88 @@ class MemberRepository extends ServiceEntityRepository
     }
 
     /**
+     * The SCIM ids of the given members that have one. A group's membership is only resolvable
+     * once every member has an id; the caller dispatches the user syncs of the missing members
+     * and the group follows theirs.
+     *
+     * @param list<int> $lidnrs
+     *
+     * @return array<int, string> lidnr to SCIM id
+     */
+    public function findScimIds(array $lidnrs): array
+    {
+        if ([] === $lidnrs) {
+            return [];
+        }
+
+        $rows = $this->createQueryBuilder('m')
+            ->select(
+                'm.lidnr AS lidnr',
+                'm.scimId AS scimId',
+            )
+            ->where('m.scimId IS NOT NULL')
+            ->andWhere('m.lidnr IN (:lidnrs)')
+            ->setParameter(
+                'lidnrs',
+                array_values($lidnrs),
+            )
+            ->getQuery()
+            ->getScalarResult();
+
+        $ids = [];
+        foreach ($rows as $row) {
+            $ids[(int) $row['lidnr']] = (string) $row['scimId'];
+        }
+
+        return $ids;
+    }
+
+    /**
+     * The members the source manages an account for, so the administration's sync page can count
+     * them.
+     */
+    public function countWithScimId(): int
+    {
+        return (int) $this->createQueryBuilder('m')
+            ->select('COUNT(m.lidnr)')
+            ->where('m.scimId IS NOT NULL')
+            ->getQuery()
+            ->getSingleScalarResult();
+    }
+
+    /**
+     * The members the source has an account for whose push never completed: a SCIM id without a
+     * sync timestamp, which the backfill carries over from a link that never synced.
+     */
+    public function countPushedWithoutSync(): int
+    {
+        return (int) $this->createQueryBuilder('m')
+            ->select('COUNT(m.lidnr)')
+            ->where('m.scimId IS NOT NULL')
+            ->andWhere('m.scimSyncedAt IS NULL')
+            ->getQuery()
+            ->getSingleScalarResult();
+    }
+
+    /**
+     * The timestamp of the newest successful member push, or null when no member ever synced.
+     */
+    public function maxScimSyncedAt(): ?DateTimeImmutable
+    {
+        $row = $this->createQueryBuilder('m')
+            ->select('MAX(m.scimSyncedAt) AS lastSyncedAt')
+            ->getQuery()
+            ->getSingleResult();
+
+        // An aggregate loses the column's type mapping and comes back as a string.
+        if (null === $row['lastSyncedAt']) {
+            return null;
+        }
+
+        return new DateTimeImmutable($row['lastSyncedAt']);
+    }
+
+    /**
      * Find a member by its membership number (NOTE: only members who are not deleted are returned).
      *
      * @param int $number Membership number

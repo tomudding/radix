@@ -10,7 +10,7 @@ use App\Entity\Database\Enums\MembershipTypes;
 use App\Entity\Decision\AssociationYear;
 use App\Entity\Decision\BoardMember;
 use App\Entity\Decision\Keyholder;
-use App\Entity\User\Enums\ScimLocalTypes;
+use App\Entity\User\Enums\ScimGroupStatus;
 use App\Repository\Decision\BoardMemberRepository;
 use App\Repository\Decision\KeyholderRepository;
 use App\Repository\Decision\MemberRepository;
@@ -35,7 +35,6 @@ final class ScimGroupResolverTest extends DatabaseTestCase
     {
         $group = self::getContainer()->get(ScimGroupResolver::class)
             ->resolve(
-                ScimLocalTypes::Board,
                 ScimGroupResolver::BOARD_CURRENT,
             );
 
@@ -68,7 +67,6 @@ final class ScimGroupResolverTest extends DatabaseTestCase
     {
         $group = self::getContainer()->get(ScimGroupResolver::class)
             ->resolve(
-                ScimLocalTypes::Board,
                 ScimGroupResolver::BOARD_RECENT,
             );
 
@@ -88,7 +86,6 @@ final class ScimGroupResolverTest extends DatabaseTestCase
     {
         $group = self::getContainer()->get(ScimGroupResolver::class)
             ->resolve(
-                ScimLocalTypes::Status,
                 ScimGroupResolver::STATUS_GRADUATES,
             );
 
@@ -107,7 +104,6 @@ final class ScimGroupResolverTest extends DatabaseTestCase
     {
         $group = self::getContainer()->get(ScimGroupResolver::class)
             ->resolve(
-                ScimLocalTypes::Board,
                 'function:Secretaris',
             );
 
@@ -131,7 +127,6 @@ final class ScimGroupResolverTest extends DatabaseTestCase
     {
         $group = self::getContainer()->get(ScimGroupResolver::class)
             ->resolve(
-                ScimLocalTypes::Board,
                 'function:Secretaris:plus',
             );
 
@@ -156,7 +151,6 @@ final class ScimGroupResolverTest extends DatabaseTestCase
     {
         $group = self::getContainer()->get(ScimGroupResolver::class)
             ->resolve(
-                ScimLocalTypes::Status,
                 ScimGroupResolver::STATUS_KEYHOLDERS,
             );
 
@@ -205,7 +199,6 @@ final class ScimGroupResolverTest extends DatabaseTestCase
         );
         $hash = $chair->organ->foundation->getHash();
         $group = self::getContainer()->get(ScimGroupResolver::class)->resolve(
-            ScimLocalTypes::BodyFunction,
             ScimGroupResolver::bodyFunctionKey(
                 $hash,
                 InstallationFunctions::Chair,
@@ -249,7 +242,6 @@ final class ScimGroupResolverTest extends DatabaseTestCase
         $resolver = self::getContainer()->get(ScimGroupResolver::class);
 
         $active = $resolver->resolve(
-            ScimLocalTypes::Body,
             $hash,
         );
         self::assertNotNull($active);
@@ -259,7 +251,6 @@ final class ScimGroupResolverTest extends DatabaseTestCase
         );
 
         $inactiveGroup = $resolver->resolve(
-            ScimLocalTypes::Body,
             $hash . ScimGroupResolver::BODY_INACTIVE_SUFFIX,
         );
         self::assertNotNull($inactiveGroup);
@@ -271,6 +262,150 @@ final class ScimGroupResolverTest extends DatabaseTestCase
             $inactive->member->lidnr,
             $inactiveGroup->memberLidnrs,
         );
+    }
+
+    public function testGroupForFillsTheSourceLinkOfEachKind(): void
+    {
+        $resolver = self::getContainer()->get(ScimGroupResolver::class);
+
+        $board = $resolver->groupFor(
+            ScimGroupResolver::BOARD_CURRENT,
+            'BOARD_Current',
+        );
+        self::assertNotNull($board);
+        self::assertTrue($board->localOnly);
+        self::assertSame(
+            ScimGroupResolver::BOARD_CURRENT,
+            $board->boardMarker,
+        );
+        self::assertNull($board->organ);
+        self::assertNull($board->boardYear);
+        self::assertNull($board->status);
+
+        $year = $resolver->groupFor(
+            '44',
+            'BOARD_44',
+        );
+        self::assertNotNull($year);
+        self::assertSame(
+            2025,
+            $year->boardYear,
+        );
+        self::assertNull($year->boardMarker);
+
+        $status = $resolver->groupFor(
+            ScimGroupResolver::STATUS_KEYHOLDERS,
+            'KEYHOLDERS',
+        );
+        self::assertNotNull($status);
+        self::assertSame(
+            ScimGroupStatus::Keyholders,
+            $status->status,
+        );
+        self::assertNull($status->organ);
+
+        $inactive = null;
+        foreach (self::getContainer()->get(OrganMemberRepository::class)->findAll() as $organMember) {
+            if (
+                InstallationFunctions::InactiveMember === $organMember->function
+                && $organMember->isCurrent()
+            ) {
+                $inactive = $organMember;
+
+                break;
+            }
+        }
+
+        self::assertNotNull(
+            $inactive,
+            'The seed must have a current inactive fraternity seat.',
+        );
+        $seat = $resolver->groupFor(
+            $inactive->organ->foundation->getHash() . ScimGroupResolver::BODY_INACTIVE_SUFFIX,
+            'BODY_X_Inactive',
+        );
+        self::assertNotNull($seat);
+        self::assertTrue($seat->inactiveSeat);
+        self::assertSame(
+            $inactive->organ->foundation->getHash(),
+            $seat->organ?->foundation->getHash(),
+        );
+        self::assertNull($seat->organFunction);
+
+        $function = $resolver->groupFor(
+            ScimGroupResolver::bodyFunctionKey(
+                $inactive->organ->foundation->getHash(),
+                InstallationFunctions::Chair,
+            ),
+            'BODY_X_Chair',
+        );
+        self::assertNotNull($function);
+        self::assertSame(
+            InstallationFunctions::Chair,
+            $function->organFunction,
+        );
+        self::assertNotNull($function->organ);
+    }
+
+    public function testACustomKeyIsNeitherResolvableNorLinkable(): void
+    {
+        $resolver = self::getContainer()->get(ScimGroupResolver::class);
+
+        self::assertNull($resolver->resolve('GROUP:17'));
+        self::assertNull($resolver->groupFor('GROUP:17', 'Study group'));
+    }
+
+    public function testTheEnumerationsCoverTheDropsTheSyncProduces(): void
+    {
+        $resolver = self::getContainer()->get(ScimGroupResolver::class);
+
+        $all = $resolver->allSourceKeys();
+        foreach (
+            [
+                ScimGroupResolver::BOARD_CURRENT,
+                ScimGroupResolver::BOARD_RECENT,
+                ScimGroupResolver::STATUS_MEMBERS,
+                ScimGroupResolver::STATUS_GRADUATES,
+                ScimGroupResolver::STATUS_KEYHOLDERS,
+            ] as $expected
+        ) {
+            self::assertContains(
+                $expected,
+                $all,
+            );
+        }
+
+        foreach (ScimGroupStatus::cases() as $status) {
+            self::assertContains(
+                $status->value,
+                $all,
+            );
+        }
+
+        $bodyKeys = $resolver->refsForBody(
+            $this->aBodyHash(),
+        );
+        foreach ($resolver->associationWideSourceKeys() as $key) {
+            self::assertNotContains(
+                $key,
+                $bodyKeys,
+                'An association-wide drop is not a body drop.',
+            );
+        }
+    }
+
+    /**
+     * A body hash the seed resolves, for the enumeration tests.
+     */
+    private function aBodyHash(): string
+    {
+        foreach (self::getContainer()->get(OrganMemberRepository::class)->findAll() as $organMember) {
+            if (InstallationFunctions::Chair === $organMember->function) {
+                return $organMember->organ->foundation->getHash();
+            }
+        }
+
+        self::markTestSkipped('The seed must have a body.');
     }
 
     /**

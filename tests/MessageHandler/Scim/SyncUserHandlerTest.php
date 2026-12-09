@@ -7,15 +7,15 @@ namespace App\Tests\MessageHandler\Scim;
 use App\Entity\Database\Enums\MembershipTypes;
 use App\Entity\Database\Enums\Studies;
 use App\Entity\Decision\Member;
-use App\Entity\User\Enums\ScimLocalTypes;
-use App\Entity\User\ScimRemoteLink;
+use App\Entity\User\Group;
 use App\Exception\Scim\ScimException;
 use App\Exception\Scim\ScimNotFoundException;
 use App\Message\Scim\SyncGroupMessage;
 use App\Message\Scim\SyncUserMessage;
 use App\MessageHandler\Scim\SyncUserHandler;
 use App\Repository\Decision\MemberRepository;
-use App\Repository\User\ScimRemoteLinkRepository;
+use App\Repository\Decision\OrganRepository;
+use App\Repository\User\GroupRepository;
 use App\Service\Scim\ScimGroupResolver;
 use App\Service\Scim\UserScimMapper;
 use App\Tests\Integration\DatabaseTestCase;
@@ -54,12 +54,14 @@ final class SyncUserHandlerTest extends DatabaseTestCase
             });
     }
 
-    public function testItCreatesTheRemoteUserAndStoresTheLink(): void
+    public function testItCreatesTheRemoteUserAndStoresTheScimId(): void
     {
         $this->handler()->__invoke(new SyncUserMessage(self::MEMBER));
 
         self::assertSame(
-            ['createUser'],
+            [
+                'createUser',
+            ],
             $this->client->calls,
         );
         self::assertCount(
@@ -77,71 +79,58 @@ final class SyncUserHandlerTest extends DatabaseTestCase
         );
         self::assertTrue($sent->active);
 
-        $link = $this->link();
-        self::assertNotNull($link);
-        self::assertSame(
-            ScimLocalTypes::User,
-            $link->localType,
-        );
-        self::assertSame(
-            (string) self::MEMBER,
-            $link->localId,
-        );
+        $member = $this->member();
         self::assertSame(
             'user-remote-1',
-            $link->remoteId,
+            $member->scimId,
         );
-        self::assertNotNull($link->payloadHash);
-        self::assertNotNull($link->lastSyncedAt);
-        self::assertNull($link->lastError);
+        self::assertNotNull($member->scimSyncedAt);
     }
 
-    public function testItSkipsWhenThePayloadIsUnchanged(): void
+    public function testItUpdatesWhenTheMemberCarriesAnId(): void
+    {
+        $member = $this->member();
+        $member->scimId = 'user-remote-old';
+        $this->entityManager->flush();
+
+        $this->handler()->__invoke(new SyncUserMessage(self::MEMBER));
+
+        self::assertSame(
+            [
+                'updateUser',
+            ],
+            $this->client->calls,
+        );
+        self::assertSame(
+            'user-remote-old',
+            $this->member()->scimId,
+        );
+        self::assertNotNull($this->member()->scimSyncedAt);
+    }
+
+    public function testItPushesAgainOnEveryDispatchWithoutComparingPayloads(): void
     {
         $handler = $this->handler();
         $handler->__invoke(new SyncUserMessage(self::MEMBER));
         $this->client->calls = [];
 
+        // The first push stored the id, so the second one updates: nothing is skipped, because
+        // the push is idempotent and the source may have changed what it holds.
         $handler->__invoke(new SyncUserMessage(self::MEMBER));
 
         self::assertSame(
-            [],
+            [
+                'updateUser',
+            ],
             $this->client->calls,
-        );
-    }
-
-    public function testItUpdatesWhenThePayloadChanged(): void
-    {
-        $this->seedLink(
-            'user-remote-old',
-            'a-stale-hash',
-        );
-
-        $this->handler()->__invoke(new SyncUserMessage(self::MEMBER));
-
-        self::assertSame(
-            ['updateUser'],
-            $this->client->calls,
-        );
-        $link = $this->link();
-        self::assertNotNull($link);
-        self::assertSame(
-            'user-remote-old',
-            $link->remoteId,
-        );
-        self::assertNotNull($link->payloadHash);
-        self::assertNotSame(
-            'a-stale-hash',
-            $link->payloadHash,
         );
     }
 
     public function testItRecreatesWhenTheRemoteObjectVanished(): void
     {
-        $this->seedLink(
-            'user-remote-old',
-            'a-stale-hash',
-        );
+        $member = $this->member();
+        $member->scimId = 'user-remote-old';
+        $this->entityManager->flush();
         $this->client->updateUserFailure = new ScimNotFoundException('PUT /Users/user-remote-old');
 
         $this->handler()->__invoke(new SyncUserMessage(self::MEMBER));
@@ -153,21 +142,17 @@ final class SyncUserHandlerTest extends DatabaseTestCase
             ],
             $this->client->calls,
         );
-        $link = $this->link();
-        self::assertNotNull($link);
         self::assertSame(
             'user-remote-1',
-            $link->remoteId,
+            $this->member()->scimId,
         );
-        self::assertNull($link->lastError);
     }
 
-    public function testItRecordsTheErrorAndRethrowsOnAFailure(): void
+    public function testItRethrowsAndKeepsTheIdOnAFailure(): void
     {
-        $this->seedLink(
-            'user-remote-old',
-            'a-stale-hash',
-        );
+        $member = $this->member();
+        $member->scimId = 'user-remote-old';
+        $this->entityManager->flush();
         $this->client->updateUserFailure = new ScimException(
             'PUT /Users/user-remote-old',
             401,
@@ -183,20 +168,11 @@ final class SyncUserHandlerTest extends DatabaseTestCase
         }
 
         self::assertNotNull($caught);
-        $link = $this->link();
-        self::assertNotNull($link);
         self::assertSame(
             'user-remote-old',
-            $link->remoteId,
+            $this->member()->scimId,
         );
-        self::assertStringContainsString(
-            '401',
-            (string) $link->lastError,
-        );
-        self::assertStringContainsString(
-            'Invalid token',
-            (string) $link->lastError,
-        );
+        self::assertNull($this->member()->scimSyncedAt);
     }
 
     public function testItDispatchesAGroupSyncForEachGroupOfTheMember(): void
@@ -204,14 +180,53 @@ final class SyncUserHandlerTest extends DatabaseTestCase
         $this->handler()->__invoke(new SyncUserMessage(self::MEMBER));
 
         $expected = array_map(
-            static fn ($ref): SyncGroupMessage => new SyncGroupMessage(
-                $ref->localType,
-                $ref->localId,
-            ),
+            static fn (string $key): SyncGroupMessage => new SyncGroupMessage($key),
             self::getContainer()->get(ScimGroupResolver::class)->refsForMember(self::MEMBER),
         );
         self::assertEquals(
             $expected,
+            $this->dispatched,
+        );
+    }
+
+    public function testItResyncsTheCustomGroupsTheMemberSitsIn(): void
+    {
+        $group = $this->aCustomGroupWithMember(self::MEMBER);
+
+        $this->handler()->__invoke(new SyncUserMessage(self::MEMBER));
+
+        $expected = array_map(
+            static fn (string $key): SyncGroupMessage => new SyncGroupMessage($key),
+            [
+                ...self::getContainer()->get(ScimGroupResolver::class)->refsForMember(self::MEMBER),
+                (string) $group->sourceKey,
+            ],
+        );
+        self::assertEqualsCanonicalizing(
+            $expected,
+            $this->dispatched,
+        );
+    }
+
+    public function testItDoesNotResyncGroupsWhenThePushLeftTheIdAsItWas(): void
+    {
+        // The repair loop only owes a group resync when the push established or changed the
+        // member's SCIM id; an unchanged push re-syncs nothing, so the nightly sweep pushes
+        // every group once instead of once per member.
+        $member = $this->member();
+        $member->scimId = 'user-remote-old';
+        $this->entityManager->flush();
+
+        $this->handler()->__invoke(new SyncUserMessage(self::MEMBER));
+
+        self::assertSame(
+            [
+                'updateUser',
+            ],
+            $this->client->calls,
+        );
+        self::assertSame(
+            [],
             $this->dispatched,
         );
     }
@@ -228,7 +243,7 @@ final class SyncUserHandlerTest extends DatabaseTestCase
             [],
             $this->dispatched,
         );
-        self::assertNull($this->link());
+        self::assertNull($this->member()->scimId);
     }
 
     public function testItSyncsAMemberWithoutAWebsiteAccount(): void
@@ -238,7 +253,9 @@ final class SyncUserHandlerTest extends DatabaseTestCase
         $this->handler()->__invoke(new SyncUserMessage(999_999));
 
         self::assertSame(
-            ['createUser'],
+            [
+                'createUser',
+            ],
             $this->client->calls,
         );
         self::assertSame(
@@ -256,7 +273,9 @@ final class SyncUserHandlerTest extends DatabaseTestCase
         $this->handler()->__invoke(new SyncUserMessage(999_997));
 
         self::assertSame(
-            ['createUser'],
+            [
+                'createUser',
+            ],
             $this->client->calls,
         );
         self::assertFalse($this->client->createdUsers[0]->active);
@@ -272,44 +291,28 @@ final class SyncUserHandlerTest extends DatabaseTestCase
         $this->handler()->__invoke(new SyncUserMessage(999_996));
 
         self::assertSame(
-            ['createUser'],
+            [
+                'createUser',
+            ],
             $this->client->calls,
         );
         self::assertFalse($this->client->createdUsers[0]->active);
     }
 
-    public function testItDeactivatesAMemberTheRegisterNoLongerHolds(): void
+    public function testItDoesNothingForAMemberTheRegisterNoLongerHolds(): void
     {
-        $this->seedLink(
-            'user-remote-old',
-            'a-stale-hash',
-            lidnr: 999_998,
-        );
-
+        // The deactivation of a gone member is the reconciliation's job, from the source's own
+        // listing: a hard-deleted member leaves no projection row to store anything on.
         $this->handler()->__invoke(new SyncUserMessage(999_998));
 
         self::assertSame(
-            ['patchUser'],
+            [],
             $this->client->calls,
         );
-        self::assertCount(
-            1,
-            $this->client->userPatches,
-        );
         self::assertSame(
-            'user-remote-old',
-            $this->client->userPatches[0][0],
+            [],
+            $this->dispatched,
         );
-
-        $link = $this->linkFor(999_998);
-        self::assertNotNull($link);
-        self::assertSame(
-            self::getContainer()->get(UserScimMapper::class)
-                ->deactivated(999_998)
-                ->payloadHash(),
-            $link->payloadHash,
-        );
-        self::assertNull($link->lastError);
     }
 
     private function handler(bool $scimEnabled = true): SyncUserHandler
@@ -320,7 +323,7 @@ final class SyncUserHandlerTest extends DatabaseTestCase
             $this->client,
             $container->get(UserScimMapper::class),
             $container->get(MemberRepository::class),
-            $container->get(ScimRemoteLinkRepository::class),
+            $container->get(GroupRepository::class),
             $container->get(ScimGroupResolver::class),
             $this->entityManager,
             $this->bus,
@@ -329,29 +332,33 @@ final class SyncUserHandlerTest extends DatabaseTestCase
         );
     }
 
-    private function link(): ?ScimRemoteLink
+    private function member(): Member
     {
-        return $this->linkFor(self::MEMBER);
+        $member = self::getContainer()->get(MemberRepository::class)->find(self::MEMBER);
+        self::assertNotNull($member);
+
+        return $member;
     }
 
-    private function linkFor(int $lidnr): ?ScimRemoteLink
+    private function aCustomGroupWithMember(int $lidnr): Group
     {
-        return self::getContainer()->get(ScimRemoteLinkRepository::class)->findForUser($lidnr);
-    }
+        $organ = self::getContainer()->get(OrganRepository::class)->findAll()[0];
+        $member = self::getContainer()->get(MemberRepository::class)->find($lidnr);
+        self::assertNotNull($member);
 
-    private function seedLink(
-        string $remoteId,
-        string $payloadHash,
-        int $lidnr = self::MEMBER,
-    ): void {
-        $link = new ScimRemoteLink(
-            ScimLocalTypes::User,
-            (string) $lidnr,
-            $remoteId,
+        $group = new Group(
+            displayName: 'Study group',
+            localOnly: false,
+            organ: $organ,
         );
-        $link->payloadHash = $payloadHash;
-        $this->entityManager->persist($link);
+        $this->entityManager->persist($group);
         $this->entityManager->flush();
+
+        $group->sourceKey = 'GROUP:' . $group->id;
+        $group->addMember($member);
+        $this->entityManager->flush();
+
+        return $group;
     }
 
     private function createMemberWithoutAccount(int $lidnr): Member

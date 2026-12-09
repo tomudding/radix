@@ -279,6 +279,27 @@ class Member
     public bool $deleted = false;
 
     /**
+     * The identifier the SCIM source gave the member's account, null until the first successful
+     * push. Written by the SCIM sync through the application manager: this is the one column of
+     * the projection the sync owns, and the projection rebuild never assigns it, so it survives
+     * every `app:decision:generate` and every listener-driven rewrite.
+     */
+    #[Column(
+        type: Types::STRING,
+        nullable: true,
+    )]
+    public ?string $scimId = null;
+
+    /**
+     * The last successful SCIM push of this member's account.
+     */
+    #[Column(
+        type: Types::DATETIME_IMMUTABLE,
+        nullable: true,
+    )]
+    public private(set) ?DateTimeImmutable $scimSyncedAt = null;
+
+    /**
      * Member tags (photos this member appears in).
      *
      * @var Collection<array-key, MemberTagModel>
@@ -314,6 +335,16 @@ class Member
         }
 
         return $name . $this->lastName;
+    }
+
+    /**
+     * Set the timestamp of the last successful SCIM push. It is only sensible when a push just
+     * succeeded, as on the mailing-list pattern this follows.
+     */
+    public function setScimSyncedAt(
+        DateTimeImmutable $scimSyncedAt = new DateTimeImmutable(),
+    ): void {
+        $this->scimSyncedAt = $scimSyncedAt;
     }
 
     /**

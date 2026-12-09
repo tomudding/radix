@@ -22,6 +22,7 @@ use App\Repository\Decision\KeyholderRepository;
 use App\Repository\Decision\MemberRepository;
 use App\Repository\Decision\OrganMemberRepository;
 use App\Repository\Decision\OrganRepository;
+use App\Repository\User\GroupRepository;
 use App\Service\Decision\MeetingService;
 use App\Service\Decision\MemberService;
 use App\Service\Decision\MiscService;
@@ -74,6 +75,7 @@ final class DatabaseUpdateListenerTest extends TestCase
         $this->scimSync = new ScimSyncDispatcher(
             $this->messageBus,
             $this->createMock(MemberRepository::class),
+            $this->createMock(GroupRepository::class),
             new ScimGroupResolver(
                 $this->createMock(OrganRepository::class),
                 $this->createMock(OrganMemberRepository::class),
@@ -160,7 +162,7 @@ final class DatabaseUpdateListenerTest extends TestCase
         $this->messageBus->method('dispatch')->willReturnCallback(
             static function (object $message) use (&$bodyHashes): Envelope {
                 if ($message instanceof SyncGroupMessage) {
-                    $bodyHashes[] = $message->getLocalId();
+                    $bodyHashes[] = $message->getSourceKey();
                 }
 
                 return new Envelope($message);

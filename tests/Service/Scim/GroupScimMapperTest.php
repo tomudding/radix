@@ -70,18 +70,6 @@ final class GroupScimMapperTest extends TestCase
         );
 
         self::assertSame(
-            new GroupScimMapper()->map($source)->payloadHash(),
-            new GroupScimMapper()->map(new GroupScimSource(
-                displayName: 'Commissie Bestuursondersteuning',
-                externalId: 'committee:bestuursondersteuning',
-                memberRemoteIds: [
-                    'uuid-2',
-                    'uuid-3',
-                    'uuid-1',
-                ],
-            ))->payloadHash(),
-        );
-        self::assertSame(
             [
                 'uuid-1',
                 'uuid-2',

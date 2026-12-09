@@ -6,22 +6,16 @@ namespace App\Command\Scim;
 
 use App\Command\HoldsRunLockTrait;
 use App\Entity\Decision\Member;
-use App\Entity\User\Enums\ScimLocalTypes;
-use App\Entity\User\ScimRemoteLink;
+use App\Exception\Scim\ScimException;
 use App\Message\Scim\SyncGroupMessage;
 use App\Message\Scim\SyncUserMessage;
 use App\Repository\Decision\MemberRepository;
-use App\Repository\User\ScimRemoteLinkRepository;
-use App\Service\Scim\GroupScimMapper;
-use App\Service\Scim\GroupScimSource;
-use App\Service\Scim\ResolvedScimGroupRef;
+use App\Repository\User\GroupRepository;
 use App\Service\Scim\ScimClientInterface;
-use App\Service\Scim\ScimGroup;
 use App\Service\Scim\ScimGroupKey;
 use App\Service\Scim\ScimGroupResolver;
-use App\Service\Scim\ScimUser;
+use App\Service\Scim\ScimOperation;
 use App\Service\Scim\UserScimMapper;
-use App\Service\Scim\UserScimSource;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
@@ -32,34 +26,33 @@ use Symfony\Component\Messenger\MessageBusInterface;
 use Symfony\Component\Scheduler\Attribute\AsCronTask;
 
 use function array_diff;
-use function array_keys;
 use function array_map;
 use function array_slice;
+use function array_unique;
 use function array_values;
 use function count;
 use function implode;
 use function in_array;
 use function preg_match;
 use function preg_replace;
-use function sort;
 use function sprintf;
 
 /**
- * Brings the SCIM source and the local state in line with each other. The ordinary sync covers
- * what a register write touched; this covers the rest (a remote object changed out of band, a
- * lost link, a payload that changed through a path that does not dispatch). The nightly run sits
- * an hour after `app:decision:generate`, whose rebuild rewrites the projection.
+ * Brings the SCIM source in line with the local state, unconditionally: every projected member
+ * and every group is pushed, which is idempotent and repairs whatever a register write never
+ * touched and whatever the source changed out of band. The nightly run sits an hour after
+ * `app:decision:generate`, whose rebuild rewrites the projection.
  *
- * The comparison is against the lists the source returns, not the link table alone: an unchanged
- * payload hash is still compared field by field, because a change on the source side is drift.
- * Drift is repaired by dispatching the ordinary sync messages, so this run makes only the list
- * requests. Nothing is ever removed from the source: an object that matches no local user or
- * group is logged as an orphan; a link whose remote object is gone is dropped first, so the
- * dispatched sync recreates the object.
+ * Deactivation of members the register no longer holds happens here, from the source's own
+ * listing: a hard-deleted member leaves no projection row to store the deactivation on, and the
+ * listing check is idempotent without one. Nothing is ever removed from the source: an object
+ * that is ours by scheme or identifier but has no local row is reported as an orphan, because a
+ * SCIM DELETE removes the underlying Authentik object and group correlation is tenant-wide, so a
+ * delete can destroy a group radix does not own.
  */
 #[AsCommand(
     name: 'app:scim:reconcile',
-    description: 'Diff the local users and groups against the SCIM source and dispatch the repair syncs.',
+    description: 'Push every user and group, and deactivate accounts of members the register no longer holds.',
 )]
 #[AsCronTask(
     expression: '0 2 * * *',
@@ -71,10 +64,8 @@ final class ReconcileCommand extends Command
 
     public function __construct(
         private readonly ScimClientInterface $client,
-        private readonly UserScimMapper $userMapper,
-        private readonly GroupScimMapper $groupMapper,
         private readonly MemberRepository $memberRepository,
-        private readonly ScimRemoteLinkRepository $linkRepository,
+        private readonly GroupRepository $groupRepository,
         private readonly ScimGroupResolver $groupResolver,
         private readonly MessageBusInterface $messageBus,
         private readonly LoggerInterface $logger,
@@ -90,14 +81,7 @@ final class ReconcileCommand extends Command
                 'dry-run',
                 null,
                 InputOption::VALUE_NONE,
-                'Report the drift without dispatching any sync.',
-            )
-            ->addOption(
-                'full',
-                null,
-                InputOption::VALUE_NONE,
-                'Dispatch a sync for every user and group; the per-object hash skip still applies, so '
-                . 'stale links need a diff run.',
+                'Report what the run would do without dispatching or patching.',
             )
             ->addOption(
                 'type',
@@ -135,7 +119,6 @@ final class ReconcileCommand extends Command
         }
 
         $dryRun = (bool) $input->getOption('dry-run');
-        $full = (bool) $input->getOption('full');
         $types = $input->getOption('type');
         if (
             [] !== array_diff(
@@ -151,69 +134,33 @@ final class ReconcileCommand extends Command
             return Command::INVALID;
         }
 
-        $counts = [
-            'user' => 0,
-            'group' => 0,
-        ];
-        $dispatchedLidnrs = [];
-        $pending = [];
-        $dispatch = static function (
-            object $message,
-            string $kind,
-        ) use (
-            $dryRun,
-            &$counts,
-            &$dispatchedLidnrs,
-            &$pending,
-        ): void {
-            // A member without a link shows up in the user diff and again in the membership of
-            // every group the member is in; one user sync repairs all of it.
-            if ($message instanceof SyncUserMessage) {
-                if (
-                    in_array(
-                        $message->getLidnr(),
-                        $dispatchedLidnrs,
-                        true,
-                    )
-                ) {
-                    return;
-                }
-
-                $dispatchedLidnrs[] = $message->getLidnr();
-            }
-
-            if (!$dryRun) {
-                $pending[] = $message;
-            }
-
-            ++$counts[$kind];
-        };
-
-        $staleLinks = [];
-        $driftedLinks = [];
+        $pushedUsers = 0;
+        $pushedGroups = 0;
+        $deactivated = 0;
+        $orphans = [];
 
         if (
-            $full
-            && in_array(
+            in_array(
                 'user',
                 $types,
                 true,
             )
         ) {
-            foreach ($this->memberRepository->findAll() as $member) {
-                $dispatch(new SyncUserMessage($member->lidnr), 'user');
-            }
-        } else {
-            $orphans = $this->reconcileUsers(
-                $dispatch,
-                $output,
-                $staleLinks,
-                $driftedLinks,
+            $pushedUsers = $this->pushUsers(
+                $dryRun,
             );
-            $this->reportOrphans(
+
+            [
+                $deactivated,
+                $userOrphans,
+            ] = $this->reconcileUsers(
+                $dryRun,
                 $output,
-                $orphans,
             );
+            $orphans = [
+                ...$orphans,
+                ...$userOrphans,
+            ];
         }
 
         if (
@@ -223,539 +170,242 @@ final class ReconcileCommand extends Command
                 true,
             )
         ) {
-            if ($full) {
-                foreach ($this->groupResolver->allGroupRefs() as $ref) {
-                    $dispatch(new SyncGroupMessage(
-                        $ref->localType,
-                        $ref->localId,
-                    ), 'group');
-                }
-            } else {
-                $orphans = $this->reconcileGroups(
-                    $dispatch,
-                    $output,
-                    $staleLinks,
-                    $driftedLinks,
-                );
-                $this->reportOrphans(
-                    $output,
-                    $orphans,
-                );
-            }
-        }
-
-        $this->dropStaleLinks(
-            $staleLinks,
-            $dryRun,
-            $output,
-        );
-        $this->invalidateDriftedLinks(
-            $driftedLinks,
-            $dryRun,
-            $output,
-        );
-
-        // The stale links are dropped and the drifted hashes invalidated before the repairs are
-        // dispatched: the handlers rely on the link table and skip an unchanged hash, so a sync
-        // dispatched before this would take the skip path and the repair would wait for the next run.
-        foreach ($pending as $message) {
-            $this->messageBus->dispatch($message);
-        }
-
-        $output->writeln(
-            $this->summaryLine(
-                $counts['user'],
-                $counts['group'],
+            $pushedGroups = $this->pushGroups(
                 $dryRun,
-            ),
+            );
+
+            $groupOrphans = $this->reconcileGroups(
+                $output,
+            );
+            $orphans = [
+                ...$orphans,
+                ...$groupOrphans,
+            ];
+        }
+
+        $this->reportOrphans(
+            $output,
+            $orphans,
         );
+
+        $output->writeln($this->summaryLine(
+            $pushedUsers,
+            $pushedGroups,
+            $deactivated,
+            $dryRun,
+        ));
 
         return Command::SUCCESS;
     }
 
     /**
-     * @param callable(object, string): void $dispatch
-     * @param list<ScimRemoteLink>           $staleLinks
-     * @param list<ScimRemoteLink>           $driftedLinks
+     * Dispatches the account sync of every projected member. The handler pushes unconditionally:
+     * a POST adopts by user name, a PUT updates the object the member's SCIM id names.
+     */
+    private function pushUsers(bool $dryRun): int
+    {
+        $count = 0;
+        foreach ($this->memberRepository->findAll() as $member) {
+            if (!$dryRun) {
+                $this->messageBus->dispatch(new SyncUserMessage($member->lidnr));
+            }
+
+            ++$count;
+        }
+
+        return $count;
+    }
+
+    /**
+     * Deactivates the accounts of members the register no longer holds, from the source's own
+     * listing: the user name follows the sync scheme, the membership number is not in the
+     * register, and the listed account is still active. An account that is already inactive is a
+     * parked account of a gone member and is reported as an orphan instead, never patched again.
      *
-     * @return list<string> The user names of the remote users that belong to no local member
+     * @return array{0: int, 1: list<string>} the deactivated count and the parked account names
      */
     private function reconcileUsers(
-        callable $dispatch,
+        bool $dryRun,
         OutputInterface $output,
-        array &$staleLinks,
-        array &$driftedLinks,
     ): array {
-        $remote = [];
-        foreach ($this->client->listUsers() as $user) {
-            if (null === $user->remoteId) {
-                continue;
-            }
-
-            $remote[$user->remoteId] = $user;
-        }
-
-        $userLinks = $this->linksOf(ScimLocalTypes::User);
-        $localMembers = $this->memberRepository->findAll();
         $localLidnrs = array_map(
             static fn (Member $member): int => $member->lidnr,
-            $localMembers,
+            $this->memberRepository->findAll(),
         );
 
-        foreach ($localMembers as $member) {
-            $lidnr = $member->lidnr;
-            $scimUser = $this->userMapper->map(UserScimSource::fromMember($member));
-
-            $link = $userLinks[$lidnr] ?? null;
-            $remoteUser = null !== $link
-                ? ($remote[$link->remoteId] ?? null)
-                : null;
-            $hashUnchanged = null !== $link && $scimUser->payloadHash() === $link->payloadHash;
-            $contentDrift = $hashUnchanged
-                && null !== $remoteUser
-                && !$this->userMatchesSource(
-                    $scimUser,
-                    $remoteUser,
-                );
+        $deactivated = 0;
+        $orphans = [];
+        foreach ($this->client->listUsers() as $user) {
             if (
-                null !== $link
-                && $hashUnchanged
-                && null !== $remoteUser
-                && false === $contentDrift
+                null === $user->remoteId
+                || !UserScimMapper::isSyncUserName(
+                    (string) $user->userName,
+                )
+                || 1 !== preg_match(
+                    UserScimMapper::USER_NAME_PATTERN,
+                    (string) $user->userName,
+                    $matches,
+                )
             ) {
                 continue;
             }
 
-            $output->writeln(sprintf(
-                '    member %d: %s',
-                $lidnr,
-                $this->driftDescription(
-                    $link,
-                    $remote,
-                    $contentDrift,
-                ),
-            ));
-            if (
-                null !== $link
-                && !isset($remote[$link->remoteId])
-            ) {
-                $staleLinks[] = $link;
-            }
-
-            if (
-                null !== $link
-                && $contentDrift
-            ) {
-                $driftedLinks[] = $link;
-            }
-
-            $dispatch(new SyncUserMessage($lidnr), 'user');
-        }
-
-        // A link for a member the register no longer holds is deactivated once. The deactivated
-        // payload hash is the marker that keeps the next nightly run from repeating the patch.
-        foreach ($userLinks as $lidnr => $link) {
+            $lidnr = (int) $matches[1];
             if (
                 in_array(
                     $lidnr,
                     $localLidnrs,
                     true,
                 )
-                || $link->payloadHash === $this->userMapper->deactivated($lidnr)->payloadHash()
             ) {
+                continue;
+            }
+
+            if (!$user->active) {
+                $orphans[] = (string) $user->userName;
+
                 continue;
             }
 
             $output->writeln(sprintf(
-                '    member %d: the member is gone from the register; the account is deactivated',
-                $lidnr,
+                '    account %s: the member is gone from the register; the account is deactivated',
+                (string) $user->userName,
             ));
-            $dispatch(new SyncUserMessage($lidnr), 'user');
-        }
+            if ($dryRun) {
+                ++$deactivated;
 
-        // Only names in our own scheme can be ours; the source also lists the Authentik's native
-        // accounts, and the sync must never touch them. A linked account is ours even when its
-        // member is gone: the link was deliberately kept to keep the account deactivated.
-        $linkedRemoteIds = array_values(array_map(
-            static fn (ScimRemoteLink $link): string => $link->remoteId,
-            $userLinks,
-        ));
-        $orphans = [];
-        foreach ($remote as $user) {
-            if (
-                1 !== preg_match(
-                    UserScimMapper::USER_NAME_PATTERN,
-                    (string) $user->userName,
-                    $matches,
-                )
-                || in_array(
-                    (int) $matches[1],
-                    $localLidnrs,
-                    true,
-                )
-                || in_array(
-                    $user->remoteId,
-                    $linkedRemoteIds,
-                    true,
-                )
-            ) {
                 continue;
             }
 
-            $orphans[] = (string) $user->userName;
+            try {
+                $this->client->patchUser(
+                    $user->remoteId,
+                    [
+                        ScimOperation::replace(
+                            'active',
+                            false,
+                        ),
+                    ],
+                );
+            } catch (ScimException $exception) {
+                // One unreachable account does not stop the run; the next nightly run retries,
+                // because the listing check is the idempotent marker.
+                $this->logger->warning(
+                    'SCIM reconciliation could not deactivate {userName}: {reason}',
+                    [
+                        'userName' => (string) $user->userName,
+                        'reason' => $exception->getMessage(),
+                    ],
+                );
+
+                continue;
+            }
+
+            ++$deactivated;
         }
 
-        return $orphans;
+        if (0 !== $deactivated) {
+            $this->logger->info(
+                'SCIM reconciliation deactivated {count} account(s) of members the register no longer holds.',
+                ['count' => $deactivated],
+            );
+        }
+
+        return [
+            $deactivated,
+            $orphans,
+        ];
     }
 
     /**
-     * @param callable(object, string): void $dispatch
-     * @param list<ScimRemoteLink>           $staleLinks
-     * @param list<ScimRemoteLink>           $driftedLinks
-     *
-     * @return list<string> The external identifiers of the remote groups that belong to no local group
+     * Dispatches the sync of every group: the local-only drops the projection has and the custom
+     * groups the group table holds. The handler pushes unconditionally, creates a missing local-
+     * only row on the first push, and adopts whatever the source still manages for the group's
+     * identifier.
      */
-    private function reconcileGroups(
-        callable $dispatch,
-        OutputInterface $output,
-        array &$staleLinks,
-        array &$driftedLinks,
-    ): array {
-        $remote = [];
-        foreach ($this->client->listGroups() as $group) {
-            if (null === $group->remoteId) {
+    private function pushGroups(bool $dryRun): int
+    {
+        $sourceKeys = $this->groupSourceKeys();
+
+        foreach ($sourceKeys as $sourceKey) {
+            if ($dryRun) {
                 continue;
             }
 
-            $remote[$group->remoteId] = $group;
+            $this->messageBus->dispatch(new SyncGroupMessage($sourceKey));
         }
 
-        $groupLinks = $this->linksOfGroup();
-        $resolvedKeys = [];
-        foreach ($this->groupResolver->allGroupRefs() as $ref) {
-            $localGroup = $this->groupResolver->resolve(
-                $ref->localType,
-                $ref->localId,
-            );
-            if (null === $localGroup) {
+        return count($sourceKeys);
+    }
+
+    /**
+     * Reports the remote groups that are ours by identifier but belong to no local group: a
+     * custom group deleted through the administration, or a drop whose row no longer resolves.
+     * They are left untouched — a SCIM DELETE removes the underlying Authentik object, and group
+     * correlation is tenant-wide, so a delete can destroy a group radix does not own.
+     *
+     * @return list<string> the orphaned external identifiers
+     */
+    private function reconcileGroups(OutputInterface $output): array
+    {
+        $localExternalIds = [];
+        foreach ($this->groupSourceKeys() as $sourceKey) {
+            $resolved = $this->groupResolver->resolve($sourceKey);
+            if (null === $resolved) {
                 continue;
             }
 
-            $resolvedKeys[$ref->localType->value . ':' . $ref->localId] = true;
-
-            $remoteIds = $this->linkRepository->findUserRemoteIds(
-                $localGroup->memberLidnrs,
-            );
-            $memberRemoteIds = array_values($remoteIds);
-            $unlinked = array_diff(
-                $localGroup->memberLidnrs,
-                array_keys($remoteIds),
-            );
-
-            if ([] !== $unlinked) {
-                // A member without a link cannot be put in the group: the user sync goes first,
-                // and it re-triggers this group's membership once the link exists.
-                foreach ($unlinked as $lidnr) {
-                    $dispatch(new SyncUserMessage((int) $lidnr), 'user');
-                }
-
-                $output->writeln(sprintf(
-                    '    %s %s: %d member%s without a link yet; the membership sync follows their user sync%s.',
-                    $ref->localType->value,
-                    $ref->localId,
-                    count($unlinked),
-                    1 === count($unlinked) ? ' is' : 's are',
-                    1 === count($unlinked) ? 's' : '',
-                ));
-                $dispatch(new SyncGroupMessage(
-                    $ref->localType,
-                    $ref->localId,
-                ), 'group');
-
-                continue;
-            }
-
-            $scimGroup = $this->groupMapper->map(
-                GroupScimSource::from(
-                    $localGroup,
-                    $memberRemoteIds,
-                ),
-            );
-
-            $link = $this->linkFor($ref);
-            $remoteGroup = null !== $link
-                ? ($remote[$link->remoteId] ?? null)
-                : null;
-            $hashUnchanged = null !== $link && $scimGroup->payloadHash() === $link->payloadHash;
-            $contentDrift = $hashUnchanged
-                && null !== $remoteGroup
-                && !$this->groupMatchesSource(
-                    $scimGroup,
-                    $remoteGroup,
-                );
-            if (
-                null !== $link
-                && $hashUnchanged
-                && null !== $remoteGroup
-                && false === $contentDrift
-            ) {
-                continue;
-            }
-
-            $output->writeln(sprintf(
-                '    %s %s: %s',
-                $ref->localType->value,
-                $ref->localId,
-                $this->driftDescription(
-                    $link,
-                    $remote,
-                    $contentDrift,
-                ),
-            ));
-            if (
-                null !== $link
-                && !isset($remote[$link->remoteId])
-            ) {
-                $staleLinks[] = $link;
-            }
-
-            if (
-                null !== $link
-                && $contentDrift
-            ) {
-                $driftedLinks[] = $link;
-            }
-
-            $dispatch(new SyncGroupMessage(
-                $ref->localType,
-                $ref->localId,
-            ), 'group');
+            $localExternalIds[$resolved->externalId] = true;
         }
 
-        // A linked group whose local group no longer resolves is a leftover of a foundation
-        // annulled away: the source still holds the group, and nothing manages it.
+        foreach ($this->groupRepository->findAll() as $group) {
+            if ($group->localOnly) {
+                continue;
+            }
+
+            $localExternalIds[ScimGroupKey::customExternalId(
+                (int) $group->id,
+            )] = true;
+        }
+
         $orphans = [];
-        foreach ($groupLinks as $key => $link) {
+        foreach ($this->client->listGroups() as $group) {
             if (
-                isset($resolvedKeys[$key])
-                || !isset($remote[$link->remoteId])
+                null === $group->externalId
+                || !ScimGroupKey::isOurs(
+                    (string) $group->externalId,
+                )
+                || isset($localExternalIds[(string) $group->externalId])
             ) {
                 continue;
             }
 
             $orphans[] = $this->printable(
-                (string) ($remote[$link->remoteId]->externalId ?? $key),
+                (string) $group->externalId,
             );
-        }
-
-        // A group with an external identifier that no local group produces is an orphan; the
-        // Authentik's native groups have none.
-        $linkedRemoteIds = array_values(array_map(
-            static fn (ScimRemoteLink $link): string => $link->remoteId,
-            $groupLinks,
-        ));
-        foreach ($remote as $group) {
-            if (
-                null === $group->externalId
-                || in_array(
-                    $group->remoteId,
-                    $linkedRemoteIds,
-                    true,
-                )
-                || ScimGroupKey::isOurs((string) $group->externalId)
-            ) {
-                continue;
-            }
-
-            $orphans[] = $this->printable((string) $group->externalId);
         }
 
         return $orphans;
     }
 
     /**
-     * @return array<string, ScimRemoteLink> a key of localType:localId to link
-     */
-    private function linksOfGroup(): array
-    {
-        $links = [];
-        foreach ($this->linkRepository->findAll() as $link) {
-            if (ScimLocalTypes::User === $link->localType) {
-                continue;
-            }
-
-            $links[$link->localType->value . ':' . $link->localId] = $link;
-        }
-
-        return $links;
-    }
-
-    private function linkFor(ResolvedScimGroupRef $ref): ?ScimRemoteLink
-    {
-        return $this->linkRepository->findByLocal(
-            $ref->localType,
-            $ref->localId,
-        );
-    }
-
-    /**
-     * @return array<int, ScimRemoteLink> local identifier to link
-     */
-    private function linksOf(ScimLocalTypes $type): array
-    {
-        $links = [];
-        foreach ($this->linkRepository->findAll() as $link) {
-            if ($link->localType !== $type) {
-                continue;
-            }
-
-            $links[(int) $link->localId] = $link;
-        }
-
-        return $links;
-    }
-
-    /**
-     * @param list<ScimRemoteLink> $staleLinks
-     */
-    private function dropStaleLinks(
-        array $staleLinks,
-        bool $dryRun,
-        OutputInterface $output,
-    ): void {
-        $count = count($staleLinks);
-        if (0 === $count) {
-            return;
-        }
-
-        if ($dryRun) {
-            $output->writeln(sprintf(
-                'Dry run; would drop %d stale link%s for object%s gone from the source.',
-                $count,
-                1 === $count ? '' : 's',
-                1 === $count ? '' : 's',
-            ));
-
-            return;
-        }
-
-        $this->linkRepository->drop($staleLinks);
-        $this->logger->info(
-            'SCIM reconciliation dropped {count} stale link(s); the dispatched sync recreates the remote object.',
-            ['count' => $count],
-        );
-    }
-
-    /**
-     * Clears the payload hash of the links the source changed, so the dispatched sync pushes the
-     * local state instead of taking the unchanged-hash skip.
+     * The source keys of every local-only group the projection has and every custom group the
+     * group table holds, without duplicates.
      *
-     * @param list<ScimRemoteLink> $links
+     * @return list<string>
      */
-    private function invalidateDriftedLinks(
-        array $links,
-        bool $dryRun,
-        OutputInterface $output,
-    ): void {
-        $count = count($links);
-        if (0 === $count) {
-            return;
-        }
-
-        if ($dryRun) {
-            $output->writeln(sprintf(
-                'Dry run; would invalidate the payload hash of %d link%s the source changed.',
-                $count,
-                1 === $count ? '' : 's',
-            ));
-
-            return;
-        }
-
-        $this->linkRepository->invalidatePayloadHash($links);
-        $this->logger->info(
-            'SCIM reconciliation invalidated the payload hash of {count} link(s); the dispatched sync pushes again.',
-            ['count' => $count],
-        );
-    }
-
-    /**
-     * @param array<string, object> $remote
-     */
-    private function driftDescription(
-        ?ScimRemoteLink $link,
-        array $remote,
-        bool $contentDrift,
-    ): string {
-        if (null === $link) {
-            return 'no link to the source';
-        }
-
-        if (!isset($remote[$link->remoteId])) {
-            return 'the remote object is gone from the source';
-        }
-
-        return $contentDrift
-            ? 'the source changed what was last synced'
-            : 'the payload differs from what was last synced';
-    }
-
-    /**
-     * The fields the source must not have changed out of band, compared against the payload a
-     * sync would send. The user name is part of the comparison because a rename would also
-     * hide the object from the orphan scan, which only recognises the `m<lidnr>` scheme. The
-     * email comparison looks at the primary address on each side: the payload carries the
-     * member's private address alongside it, and only the primary is the one the legacy systems
-     * look the member up by.
-     */
-    private function userMatchesSource(
-        ScimUser $local,
-        ScimUser $remote,
-    ): bool {
-        if (
-            $local->userName !== $remote->userName
-            || $local->active !== $remote->active
-            || $local->givenName !== $remote->givenName
-            || $local->familyName !== $remote->familyName
-        ) {
-            return false;
-        }
-
-        return $this->primaryEmail($local) === $this->primaryEmail($remote);
-    }
-
-    private function primaryEmail(ScimUser $user): ?string
+    private function groupSourceKeys(): array
     {
-        foreach ($user->emails as $email) {
-            if ($email->primary) {
-                return $email->value;
+        $keys = $this->groupResolver->allSourceKeys();
+        foreach ($this->groupRepository->findAll() as $group) {
+            if (null === $group->sourceKey) {
+                continue;
             }
+
+            $keys[] = $group->sourceKey;
         }
 
-        return null;
-    }
-
-    /**
-     * The membership runs on sorted copies: the list order is the source's, and a reorder of
-     * the same members is not drift.
-     */
-    private function groupMatchesSource(
-        ScimGroup $local,
-        ScimGroup $remote,
-    ): bool {
-        if (
-            $local->displayName !== $remote->displayName
-            || $local->externalId !== $remote->externalId
-        ) {
-            return false;
-        }
-
-        $localMembers = $local->memberRemoteIds;
-        $remoteMembers = $remote->memberRemoteIds;
-        sort($localMembers);
-        sort($remoteMembers);
-
-        return $localMembers === $remoteMembers;
+        return array_values(array_unique($keys));
     }
 
     /**
@@ -806,18 +456,28 @@ final class ReconcileCommand extends Command
     private function summaryLine(
         int $users,
         int $groups,
+        int $deactivated,
         bool $dryRun,
     ): string {
         $line = sprintf(
-            '%d user%s and %d group%s.',
+            '%s %d user%s and %d group%s.',
+            $dryRun ? 'would dispatch' : 'Dispatched',
             $users,
             1 === $users ? '' : 's',
             $groups,
             1 === $groups ? '' : 's',
         );
 
-        return $dryRun
-            ? 'Dry run; would dispatch ' . $line
-            : 'Dispatched ' . $line;
+        if (0 === $deactivated) {
+            return $line;
+        }
+
+        return $line . sprintf(
+            ' %s %d account%s of member%s the register no longer holds.',
+            $dryRun ? 'would deactivate' : 'Deactivated',
+            $deactivated,
+            1 === $deactivated ? '' : 's',
+            1 === $deactivated ? '' : 's',
+        );
     }
 }

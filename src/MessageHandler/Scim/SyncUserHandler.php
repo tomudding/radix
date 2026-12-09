@@ -4,21 +4,18 @@ declare(strict_types=1);
 
 namespace App\MessageHandler\Scim;
 
-use App\Entity\User\Enums\ScimLocalTypes;
-use App\Entity\User\ScimRemoteLink;
+use App\Entity\Decision\Member;
 use App\Exception\Scim\ScimException;
 use App\Exception\Scim\ScimNotFoundException;
 use App\Message\Scim\SyncGroupMessage;
 use App\Message\Scim\SyncUserMessage;
 use App\Repository\Decision\MemberRepository;
-use App\Repository\User\ScimRemoteLinkRepository;
+use App\Repository\User\GroupRepository;
 use App\Service\Scim\ScimClientInterface;
 use App\Service\Scim\ScimGroupResolver;
-use App\Service\Scim\ScimOperation;
 use App\Service\Scim\ScimUser;
 use App\Service\Scim\UserScimMapper;
 use App\Service\Scim\UserScimSource;
-use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
@@ -29,9 +26,10 @@ use Symfony\Component\Messenger\MessageBusInterface;
  * Pushes one member's account to the SCIM source. The message carries the id only and the handler
  * loads the state, so a redelivery arrives at the same result as the original. The register's
  * members are the source of truth, not only the ones with a website account. A member who is
- * deleted or lapsed is synced inactive and removed from their groups; a member the projection no
- * longer holds is deactivated remotely, never deleted. The memberships are resynced too, because
- * those groups may finally be able to resolve a member once a missing link exists.
+ * deleted or lapsed is synced inactive; a member the projection no longer holds is left to the
+ * nightly reconciliation, which deactivates the account from the source's own listing and needs
+ * no stored state for it. The memberships are resynced too, because those groups may finally be
+ * able to resolve a member once the SCIM id exists.
  */
 #[AsMessageHandler]
 class SyncUserHandler
@@ -40,7 +38,7 @@ class SyncUserHandler
         private readonly ScimClientInterface $client,
         private readonly UserScimMapper $mapper,
         private readonly MemberRepository $memberRepository,
-        private readonly ScimRemoteLinkRepository $linkRepository,
+        private readonly GroupRepository $groupRepository,
         private readonly ScimGroupResolver $groupResolver,
         #[Autowire(service: 'doctrine.orm.application_entity_manager')]
         private readonly EntityManagerInterface $entityManager,
@@ -65,53 +63,55 @@ class SyncUserHandler
 
         $member = $this->memberRepository->find($lidnr);
         if (null === $member) {
-            // The member no longer exists. Nothing is removed remotely, but the account is
-            // deactivated so the old identity cannot keep logging in; the link stays so a later
-            // member with the same number can adopt the deactivated account.
+            // The member no longer exists. Nothing is removed remotely and nothing is pushed:
+            // the nightly reconciliation deactivates the account from the source's own listing,
+            // which is the idempotent place for it, because a hard-deleted member leaves no row
+            // to store the deactivation on.
             $this->logger->debug(
-                'SCIM sync deactivates member {lidnr}; they are no longer in the register.',
+                'SCIM sync skips member {lidnr}; they are no longer in the register, '
+                . 'and deactivation is the reconciliation\'s job.',
                 ['lidnr' => $lidnr],
             );
-            $this->deactivate($lidnr);
 
             return;
         }
 
         $scimUser = $this->mapper->map(UserScimSource::fromMember($member));
-
-        $hash = $scimUser->payloadHash();
-        $link = $this->linkRepository->findForUser($lidnr);
-        if (
-            null !== $link
-            && $hash === $link->payloadHash
-        ) {
-            return;
-        }
+        $previousScimId = $member->scimId;
 
         try {
-            $remoteId = $this->sync(
-                $link,
+            $remoteId = $this->push(
+                $member,
                 $scimUser,
             );
         } catch (ScimException $exception) {
-            $this->fail(
-                $lidnr,
-                $link,
-                $exception,
+            // The error lives in the Messenger failed transport and the logs, not on the member:
+            // a failed push leaves the SCIM id as it was, and a stale id next to a failed
+            // transport entry is the per-object failure signal.
+            $this->logger->warning(
+                'SCIM user sync failed for member {lidnr} (remote id {remoteId}): {reason}',
+                [
+                    'lidnr' => $lidnr,
+                    'remoteId' => $member->scimId,
+                    'reason' => $exception->getMessage(),
+                ],
             );
 
             throw $exception;
         }
 
-        if (
-            !$this->store(
-                $lidnr,
-                $remoteId,
-                $hash,
-            )
-        ) {
+        if (null === $remoteId) {
+            $this->logger->error(
+                'The SCIM source returned success without a remote id for member {lidnr}.',
+                ['lidnr' => $lidnr],
+            );
+
             return;
         }
+
+        $member->scimId = $remoteId;
+        $member->setScimSyncedAt();
+        $this->entityManager->flush();
 
         $this->logger->info(
             'SCIM user {lidnr} is in sync with remote id {remoteId}.',
@@ -121,150 +121,55 @@ class SyncUserHandler
             ],
         );
 
+        // The group resync closes the repair loop: a group deferred while a member had no id
+        // follows this push. When the push left the id as it was, no group was waiting on it,
+        // and resyncing anyway would re-push every group of every member on the nightly sweep.
+        if ($previousScimId === $remoteId) {
+            return;
+        }
+
         $this->resyncGroupMemberships($lidnr);
     }
 
     /**
-     * Deactivates the remote account of a member the register no longer holds. The link is kept
-     * and marked with the deactivated payload, so the nightly reconciliation can see that this
-     * member was deliberately disabled and does not dispatch the same patch every night.
+     * Pushes the account, updating the object the SCIM id names or creating it when there is no
+     * id yet. A stored id whose remote object is gone is dropped, and the create adopts whatever
+     * the source still manages for this user name.
      */
-    private function deactivate(int $lidnr): void
-    {
-        $link = $this->linkRepository->findForUser($lidnr);
-        if (null === $link) {
-            return;
-        }
-
-        $deactivated = $this->mapper->deactivated($lidnr);
-        try {
-            $this->client->patchUser(
-                $link->remoteId,
-                [
-                    ScimOperation::replace(
-                        'active',
-                        false,
-                    ),
-                ],
-            );
-        } catch (ScimNotFoundException) {
-            // The remote account is gone; there is nothing left to deactivate.
-            $this->entityManager->remove($link);
-            $this->entityManager->flush();
-
-            return;
-        } catch (ScimException $exception) {
-            $this->fail(
-                $lidnr,
-                $link,
-                $exception,
-            );
-
-            throw $exception;
-        }
-
-        $link->payloadHash = $deactivated->payloadHash();
-        $link->lastSyncedAt = new DateTimeImmutable();
-        $link->lastError = null;
-        $this->entityManager->flush();
-
-        $this->logger->info(
-            'SCIM user {lidnr} is deactivated; the member is no longer in the register.',
-            ['lidnr' => $lidnr],
-        );
-    }
-
-    private function sync(
-        ?ScimRemoteLink $link,
+    private function push(
+        Member $member,
         ScimUser $scimUser,
     ): ?string {
-        if (null === $link) {
-            return $this->client->createUser($scimUser)->remoteId;
+        if (null !== $member->scimId) {
+            try {
+                return $this->client->updateUser(
+                    $member->scimId,
+                    $scimUser,
+                )->remoteId;
+            } catch (ScimNotFoundException) {
+                // The remote object is gone; the stored id is stale. Drop it, and the create
+                // below adopts whatever the source still manages for this user name.
+                $member->scimId = null;
+                $this->entityManager->flush();
+            }
         }
 
-        try {
-            return $this->client->updateUser(
-                $link->remoteId,
-                $scimUser,
-            )->remoteId;
-        } catch (ScimNotFoundException) {
-            // The remote object is gone; the link is stale. Drop it, and the create adopts
-            // whatever the source still manages for this user name.
-            $this->entityManager->remove($link);
-            $this->entityManager->flush();
-
-            return $this->client->createUser($scimUser)->remoteId;
-        }
-    }
-
-    private function store(
-        int $lidnr,
-        ?string $remoteId,
-        string $hash,
-    ): bool {
-        if (null === $remoteId) {
-            $this->logger->error(
-                'The SCIM source returned success without a remote id for member {lidnr}.',
-                ['lidnr' => $lidnr],
-            );
-
-            return false;
-        }
-
-        $link = $this->linkRepository->findForUser($lidnr);
-        if (null === $link) {
-            $link = new ScimRemoteLink(
-                ScimLocalTypes::User,
-                (string) $lidnr,
-                $remoteId,
-            );
-            $this->entityManager->persist($link);
-        } else {
-            $link->remoteId = $remoteId;
-        }
-
-        $link->payloadHash = $hash;
-        $link->lastSyncedAt = new DateTimeImmutable();
-        $link->lastError = null;
-        $this->entityManager->flush();
-
-        return true;
-    }
-
-    private function fail(
-        int $lidnr,
-        ?ScimRemoteLink $link,
-        ScimException $exception,
-    ): void {
-        if (
-            null !== $link
-            && $this->entityManager->contains($link)
-        ) {
-            $link->lastError = $exception->getMessage();
-            $this->entityManager->flush();
-        }
-
-        $this->logger->warning(
-            'SCIM user sync failed for member {lidnr} (remote id {remoteId}): {reason}',
-            [
-                'lidnr' => $lidnr,
-                'remoteId' => $link?->remoteId,
-                'reason' => $exception->getMessage(),
-            ],
-        );
+        return $this->client->createUser($scimUser)->remoteId;
     }
 
     /**
      * With the user synced, the membership of every group of the member may have needed exactly
-     * this link; those are synced again.
+     * this SCIM id; those are synced again — the local-only groups the resolver lists, and the
+     * custom groups the member's stored memberships name.
      */
     private function resyncGroupMemberships(int $lidnr): void
     {
-        foreach ($this->groupResolver->refsForMember($lidnr) as $ref) {
-            $this->messageBus->dispatch(new SyncGroupMessage(
-                $ref->localType,
-                $ref->localId,
-            ));
+        foreach ($this->groupResolver->refsForMember($lidnr) as $sourceKey) {
+            $this->messageBus->dispatch(new SyncGroupMessage($sourceKey));
+        }
+
+        foreach ($this->groupRepository->findCustomSourceKeysForMember($lidnr) as $sourceKey) {
+            $this->messageBus->dispatch(new SyncGroupMessage($sourceKey));
         }
     }
 }

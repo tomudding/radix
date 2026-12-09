@@ -5,15 +5,10 @@ declare(strict_types=1);
 namespace App\Service\Scim;
 
 use function array_map;
-use function hash;
-use function json_encode;
-
-use const JSON_UNESCAPED_SLASHES;
-use const JSON_UNESCAPED_UNICODE;
 
 /**
  * A group as the SCIM client speaks it. Members are the SCIM source's own user ids: a local id
- * must never reach the wire, which is why the caller resolves them through the link table
+ * must never reach the wire, which is why the caller resolves them through the members' SCIM ids
  * before this is built.
  */
 final readonly class ScimGroup
@@ -63,19 +58,5 @@ final readonly class ScimGroup
         }
 
         return $payload;
-    }
-
-    /**
-     * A hash of the wire payload, so a handler can skip a sync that would change nothing.
-     */
-    public function payloadHash(): string
-    {
-        return hash(
-            'sha256',
-            (string) json_encode(
-                $this->toArray(),
-                JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES,
-            ),
-        );
     }
 }

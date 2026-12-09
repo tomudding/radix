@@ -96,7 +96,6 @@ final class DatabaseDeletionListener
         }
 
         $this->scimSync->memberRemoved(
-            $entity->lidnr,
             $scimGroupRefs,
         );
     }

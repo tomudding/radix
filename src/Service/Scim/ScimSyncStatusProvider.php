@@ -4,26 +4,24 @@ declare(strict_types=1);
 
 namespace App\Service\Scim;
 
-use App\Repository\User\ScimRemoteLinkRepository;
-use App\ViewModel\Scim\ScimSyncFailure;
+use App\Repository\Decision\MemberRepository;
+use App\Repository\User\GroupRepository;
+use App\ViewModel\Scim\ScimSyncDrop;
 use App\ViewModel\Scim\ScimSyncStatus;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 
+use function max;
+
 /**
  * Reads the state of the SCIM sync for the administration's sync page: the configuration that
- * governs it, the link counts the source manages, and the pushes that failed. Read-only; the
- * page's actions dispatch messages, they do not run here.
+ * governs it, the objects the source manages for us, and where the newest push stands. Read-only;
+ * the page's actions dispatch messages, they do not run here.
  */
 final readonly class ScimSyncStatusProvider
 {
-    /**
-     * The longest failure list the page renders. Failures are the runbook's starting point, and
-     * a source that is down would otherwise grow the list without bound.
-     */
-    private const int MAX_FAILURES = 100;
-
     public function __construct(
-        private ScimRemoteLinkRepository $linkRepository,
+        private MemberRepository $memberRepository,
+        private GroupRepository $groupRepository,
         private ScimGroupResolver $groupResolver,
         #[Autowire(env: 'SCIM_AUTHENTIK_BASE_URL')]
         private string $baseUrl,
@@ -33,30 +31,55 @@ final readonly class ScimSyncStatusProvider
 
     public function status(): ScimSyncStatus
     {
-        $failing = [];
-        foreach ($this->linkRepository->findFailing(self::MAX_FAILURES) as $link) {
-            $resolved = $this->groupResolver->resolve(
-                $link->localType,
-                $link->localId,
-            );
+        $rows = [];
+        foreach ($this->groupRepository->findAll() as $group) {
+            if (null === $group->sourceKey) {
+                continue;
+            }
 
-            $failing[] = new ScimSyncFailure(
-                localType: $link->localType,
-                localId: $link->localId,
-                displayName: $resolved?->displayName,
-                remoteId: $link->remoteId,
-                error: (string) $link->lastError,
-                lastSyncedAt: $link->lastSyncedAt,
+            $rows[$group->sourceKey] = $group;
+        }
+
+        $drops = [];
+        foreach ($this->groupResolver->associationWideSourceKeys() as $sourceKey) {
+            $row = $rows[$sourceKey] ?? null;
+            $displayName = $row?->displayName;
+            if (null === $displayName) {
+                // A drop the sync has not pushed yet has no row to take the name from; the
+                // resolver renders it, so the page lists every drop the sync produces.
+                $displayName = $sourceKey;
+                $resolved = $this->groupResolver->resolve($sourceKey);
+                if (null !== $resolved) {
+                    $displayName = $resolved->displayName;
+                }
+            }
+
+            $drops[] = new ScimSyncDrop(
+                displayName: $displayName,
+                scimId: $row?->scimId,
+                scimSyncedAt: $row?->scimSyncedAt,
             );
         }
+
+        $memberSyncedAt = $this->memberRepository->maxScimSyncedAt();
+        $groupSyncedAt = $this->groupRepository->maxScimSyncedAt();
 
         return new ScimSyncStatus(
             enabled: $this->scimEnabled,
             baseUrl: $this->baseUrl,
-            counts: $this->linkRepository->countByType(),
-            neverSynced: $this->linkRepository->countNeverSynced(),
-            lastSyncedAt: $this->linkRepository->lastSyncedAt(),
-            failing: $failing,
+            memberCount: $this->memberRepository->countWithScimId(),
+            groupCount: $this->groupRepository->countWithScimId(),
+            neverSynced: $this->memberRepository->countPushedWithoutSync()
+                + $this->groupRepository->countPushedWithoutSync(),
+            lastSyncedAt: match (true) {
+                null === $memberSyncedAt => $groupSyncedAt,
+                null === $groupSyncedAt => $memberSyncedAt,
+                default => max(
+                    $memberSyncedAt,
+                    $groupSyncedAt,
+                ),
+            },
+            associationWide: $drops,
         );
     }
 }

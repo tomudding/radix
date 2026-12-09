@@ -11,12 +11,14 @@ use App\Entity\Database\MailingListMember;
 use App\Entity\Database\Meeting;
 use App\Entity\Database\Member;
 use App\EventListener\Decision\DatabaseDeletionListener;
+use App\Message\Scim\SyncGroupMessage;
 use App\Message\Scim\SyncUserMessage;
 use App\Repository\Decision\BoardMemberRepository;
 use App\Repository\Decision\KeyholderRepository;
 use App\Repository\Decision\MemberRepository;
 use App\Repository\Decision\OrganMemberRepository;
 use App\Repository\Decision\OrganRepository;
+use App\Repository\User\GroupRepository;
 use App\Service\Decision\MeetingService;
 use App\Service\Decision\MemberService;
 use App\Service\Decision\MiscService;
@@ -66,6 +68,7 @@ final class DatabaseDeletionListenerTest extends TestCase
         $this->scimSync = new ScimSyncDispatcher(
             $this->messageBus,
             $this->createMock(MemberRepository::class),
+            $this->createMock(GroupRepository::class),
             new ScimGroupResolver(
                 $this->createMock(OrganRepository::class),
                 $this->createMock(OrganMemberRepository::class),
@@ -91,12 +94,17 @@ final class DatabaseDeletionListenerTest extends TestCase
 
         $this->memberService->expects(self::once())->method('deleteMember');
 
-        $lidnrs = [];
+        $groupKeys = [];
+        $userLidnrs = [];
         $this->messageBus
             ->method('dispatch')
-            ->willReturnCallback(static function (object $message) use (&$lidnrs): Envelope {
+            ->willReturnCallback(static function (object $message) use (&$groupKeys, &$userLidnrs): Envelope {
+                if ($message instanceof SyncGroupMessage) {
+                    $groupKeys[] = $message->getSourceKey();
+                }
+
                 if ($message instanceof SyncUserMessage) {
-                    $lidnrs[] = $message->getLidnr();
+                    $userLidnrs[] = $message->getLidnr();
                 }
 
                 return new Envelope($message);
@@ -104,9 +112,20 @@ final class DatabaseDeletionListenerTest extends TestCase
 
         $this->remove($member);
 
+        // The account of a member the register no longer holds is the reconciliation's job, from
+        // the source's own listing: no user sync is dispatched. The groups the member was in are
+        // synced so they drop them at once.
         self::assertSame(
-            [8000],
-            $lidnrs,
+            [],
+            $userLidnrs,
+        );
+        self::assertContains(
+            'current',
+            $groupKeys,
+        );
+        self::assertContains(
+            'recent',
+            $groupKeys,
         );
     }
 

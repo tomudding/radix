@@ -12,7 +12,8 @@ use App\Entity\Decision\AssociationYear;
 use App\Entity\Decision\BoardMember;
 use App\Entity\Decision\Organ;
 use App\Entity\Decision\SubDecision\Foundation;
-use App\Entity\User\Enums\ScimLocalTypes;
+use App\Entity\User\Enums\ScimGroupStatus;
+use App\Entity\User\Group;
 use App\Repository\Decision\BoardMemberRepository;
 use App\Repository\Decision\KeyholderRepository;
 use App\Repository\Decision\MemberRepository;
@@ -24,6 +25,7 @@ use function array_unique;
 use function array_values;
 use function is_numeric;
 use function range;
+use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
 use function strlen;
@@ -31,8 +33,9 @@ use function strrpos;
 use function substr;
 
 /**
- * Turns a local group reference — a body's foundation hash, a board drop's key or a membership
- * state — into the display name, the external identifier and the member numbers.
+ * Turns a local-only group's source key — a body's foundation hash, a board drop's key or a
+ * membership state — into the display name, the external identifier and the member numbers, and
+ * into the source link a {@see Group} row carries.
  *
  * A body's membership is its active members while it is active and its members at the abrogation
  * date once abrogated; a fraternity's inactive seat is a separate drop. A body function group
@@ -74,122 +77,77 @@ final class ScimGroupResolver
     }
 
     /**
-     * Resolves any group reference, so a caller (a dispatch, a reconciliation) treats the group
-     * kinds uniformly. Null when the reference names nothing the projection has.
+     * Resolves any local-only group by its source key, so a caller (a dispatch, a reconciliation)
+     * treats the group kinds uniformly. Null when the key names a custom group, a shape the sync
+     * does not produce, or nothing the projection has.
      */
     public function resolve(
-        ScimLocalTypes $localType,
-        string $localId,
+        string $sourceKey,
         ?DateTimeImmutable $on = null,
     ): ?ResolvedScimGroup {
-        return match ($localType) {
-            ScimLocalTypes::Body => $this->bodyGroup($localId),
-            ScimLocalTypes::Board => $this->boardGroup(
-                $localId,
+        $link = $this->parseSourceKey(
+            $sourceKey,
+        );
+        if (null === $link) {
+            return null;
+        }
+
+        return match ($link['kind']) {
+            'body' => $this->bodyGroup(
+                $link['id'],
+            ),
+            'body-function' => $this->bodyFunctionGroup(
+                $link['id'],
+            ),
+            'board' => $this->boardGroup(
+                $link['id'],
                 $on,
             ),
-            ScimLocalTypes::Status => $this->statusGroup($localId),
-            ScimLocalTypes::BodyFunction => $this->bodyFunctionGroup($localId),
-            ScimLocalTypes::User => null,
+            'status' => $this->statusGroup(
+                $link['id'],
+            ),
+            default => null,
         };
     }
 
     /**
-     * Every group reference the projection has, for a full sync or a reconciliation: the bodies
-     * (active and abrogated, by foundation hash), the inactive drop of a fraternity, every body
-     * function that ever had an officeholder, the board years that ever had a term plus the two
-     * fixed drops, and the statuses. The reconciliation walks this so a group that a write never
-     * touched is still brought in line.
+     * Every local-only group source key the projection has, for a full sync or a reconciliation:
+     * the bodies (active and abrogated, by foundation hash), the inactive drop of a fraternity,
+     * every body function that ever had an officeholder, the board drops and the status drops.
+     * The reconciliation walks this so a group that a write never touched is still brought in
+     * line.
      *
-     * @return list<ResolvedScimGroupRef>
+     * @return list<string>
      */
-    public function allGroupRefs(): array
+    public function allSourceKeys(): array
     {
-        $refs = [];
-        $organRefs = $this->organRefs();
-
-        foreach ($organRefs as $organRef) {
-            $refs[] = new ResolvedScimGroupRef(
-                ScimLocalTypes::Body,
-                $organRef['hash'],
-            );
-            if (!$organRef['allowsInactive']) {
-                continue;
-            }
-
-            $refs[] = new ResolvedScimGroupRef(
-                ScimLocalTypes::Body,
-                $organRef['hash'] . self::BODY_INACTIVE_SUFFIX,
-            );
-        }
-
-        foreach ($this->organMemberRepository->findAllFunctionRefsByOrgan() as $organId => $functions) {
-            $hash = $organRefs[$organId]['hash'] ?? null;
-            if (null === $hash) {
-                continue;
-            }
-
-            foreach ($functions as $function) {
-                if ($function->isAdministrative()) {
-                    continue;
-                }
-
-                $refs[] = new ResolvedScimGroupRef(
-                    ScimLocalTypes::BodyFunction,
-                    self::bodyFunctionKey(
-                        $hash,
-                        $function,
-                    ),
-                );
-            }
-        }
-
-        $boardKeys = [
-            self::BOARD_CURRENT,
-            self::BOARD_RECENT,
+        return [
+            ...$this->bodySourceKeys(),
+            ...$this->boardSourceKeys(),
+            ...$this->statusSourceKeys(),
         ];
-        foreach ($this->boardMemberRepository->findInstallationYears() as $firstYear) {
-            $boardKeys[] = (string) ($firstYear - ScimGroupKey::FOUNDING_FIRST_YEAR);
-        }
-
-        // Every board function, current and Plus: a function the board never used still gets both
-        // drops, so a first installation does not wait for the next full sweep.
-        foreach (BoardFunctions::cases() as $function) {
-            $boardKeys[] = self::boardFunctionKey($function);
-            $boardKeys[] = self::boardFunctionKey($function) . self::BOARD_FUNCTION_PLUS_SUFFIX;
-        }
-
-        foreach ($boardKeys as $boardKey) {
-            $refs[] = new ResolvedScimGroupRef(
-                ScimLocalTypes::Board,
-                $boardKey,
-            );
-        }
-
-        $statusIds = [
-            self::STATUS_MEMBERS,
-            self::STATUS_GRADUATES,
-            self::STATUS_KEYHOLDERS,
-        ];
-        foreach (MembershipTypes::cases() as $type) {
-            $statusIds[] = $type->value;
-        }
-
-        foreach ($statusIds as $statusId) {
-            $refs[] = new ResolvedScimGroupRef(
-                ScimLocalTypes::Status,
-                $statusId,
-            );
-        }
-
-        return $refs;
     }
 
     /**
-     * The group references a body owns: its active group, its inactive group where the body has
+     * The association-wide local-only drops — the board drops and the status drops — which the
+     * administration's sync page lists read-only. The body drops belong to their body's groups
+     * page.
+     *
+     * @return list<string>
+     */
+    public function associationWideSourceKeys(): array
+    {
+        return [
+            ...$this->boardSourceKeys(),
+            ...$this->statusSourceKeys(),
+        ];
+    }
+
+    /**
+     * The group source keys a body owns: its active group, its inactive group where the body has
      * one, and every function the body ever used. A single-body push brings all of them along.
      *
-     * @return list<ResolvedScimGroupRef>
+     * @return list<string>
      */
     public function refsForBody(string $foundationHash): array
     {
@@ -198,17 +156,11 @@ final class ScimGroupResolver
             return [];
         }
 
-        $refs = [
-            new ResolvedScimGroupRef(
-                ScimLocalTypes::Body,
-                $foundationHash,
-            ),
+        $keys = [
+            $foundationHash,
         ];
         if ($organ->type->allowsInactiveMembers()) {
-            $refs[] = new ResolvedScimGroupRef(
-                ScimLocalTypes::Body,
-                $foundationHash . self::BODY_INACTIVE_SUFFIX,
-            );
+            $keys[] = $foundationHash . self::BODY_INACTIVE_SUFFIX;
         }
 
         foreach ($this->organMemberRepository->findFunctionsByOrgan((int) $organ->id) as $function) {
@@ -216,38 +168,34 @@ final class ScimGroupResolver
                 continue;
             }
 
-            $refs[] = new ResolvedScimGroupRef(
-                ScimLocalTypes::BodyFunction,
-                self::bodyFunctionKey(
-                    $foundationHash,
-                    $function,
-                ),
+            $keys[] = self::bodyFunctionKey(
+                $foundationHash,
+                $function,
             );
         }
 
-        return $refs;
+        return $keys;
     }
 
     /**
-     * The group references a member currently belongs to: their bodies and body functions, the
+     * The group source keys a member currently belongs to: their bodies and body functions, the
      * board drops their current installation appears in, and their status. This is what a user
-     * sync must resync once the member's link exists, because those groups could not resolve the
-     * member before.
+     * sync must resync once the member's SCIM id exists, because those groups could not resolve
+     * the member before.
      *
-     * @return list<ResolvedScimGroupRef>
+     * @return list<string>
      */
     public function refsForMember(int $lidnr): array
     {
-        $refs = [];
+        $keys = [];
         $seen = [];
-        $add = static function (ResolvedScimGroupRef $ref) use (&$refs, &$seen): void {
-            $key = $ref->localType->value . ':' . $ref->localId;
+        $add = static function (string $key) use (&$keys, &$seen): void {
             if (isset($seen[$key])) {
                 return;
             }
 
             $seen[$key] = true;
-            $refs[] = $ref;
+            $keys[] = $key;
         };
 
         foreach ($this->organMemberRepository->findCurrentFunctionRefsForMember($lidnr) as $ref) {
@@ -257,28 +205,19 @@ final class ScimGroupResolver
             }
 
             if (InstallationFunctions::InactiveMember === $ref['function']) {
-                $add(new ResolvedScimGroupRef(
-                    ScimLocalTypes::Body,
-                    $hash . self::BODY_INACTIVE_SUFFIX,
-                ));
+                $add($hash . self::BODY_INACTIVE_SUFFIX);
 
                 continue;
             }
 
-            $add(new ResolvedScimGroupRef(
-                ScimLocalTypes::Body,
-                $hash,
-            ));
+            $add($hash);
             if ($ref['function']->isAdministrative()) {
                 continue;
             }
 
-            $add(new ResolvedScimGroupRef(
-                ScimLocalTypes::BodyFunction,
-                self::bodyFunctionKey(
-                    $hash,
-                    $ref['function'],
-                ),
+            $add(self::bodyFunctionKey(
+                $hash,
+                $ref['function'],
             ));
         }
 
@@ -292,10 +231,7 @@ final class ScimGroupResolver
         }
 
         foreach ($boardKeys as $boardKey) {
-            $add(new ResolvedScimGroupRef(
-                ScimLocalTypes::Board,
-                $boardKey,
-            ));
+            $add($boardKey);
         }
 
         $member = $this->memberRepository->find($lidnr);
@@ -304,10 +240,7 @@ final class ScimGroupResolver
             foreach ($member->getBoardInstallations() as $installation) {
                 $functionKey = self::boardFunctionKey($installation->function);
                 if ($member->isCurrentBoard($installation)) {
-                    $add(new ResolvedScimGroupRef(
-                        ScimLocalTypes::Board,
-                        $functionKey,
-                    ));
+                    $add($functionKey);
                 }
 
                 if (
@@ -319,18 +252,59 @@ final class ScimGroupResolver
                     continue;
                 }
 
-                $add(new ResolvedScimGroupRef(
-                    ScimLocalTypes::Board,
-                    $functionKey . self::BOARD_FUNCTION_PLUS_SUFFIX,
-                ));
+                $add($functionKey . self::BOARD_FUNCTION_PLUS_SUFFIX);
             }
         }
 
-        foreach ($this->statusRefsForMember($lidnr) as $statusRef) {
-            $add($statusRef);
+        foreach ($this->statusRefsForMember($lidnr) as $statusKey) {
+            $add($statusKey);
         }
 
-        return $refs;
+        return $keys;
+    }
+
+    /**
+     * A local-only group row for the source key, with its source link filled in, or null when
+     * the key names a custom group or a shape the sync does not produce. The row is not
+     * persisted; the caller persists it and the first push fills its SCIM state.
+     */
+    public function groupFor(
+        string $sourceKey,
+        string $displayName,
+    ): ?Group {
+        $link = $this->parseSourceKey(
+            $sourceKey,
+        );
+        if (null === $link) {
+            return null;
+        }
+
+        $group = new Group($displayName);
+        $group->sourceKey = $sourceKey;
+
+        if ('body' === $link['kind']) {
+            $this->fillBodyLink(
+                $group,
+                $link['id'],
+            );
+        } elseif ('body-function' === $link['kind']) {
+            $this->fillBodyFunctionLink(
+                $group,
+                $link['id'],
+            );
+        } elseif ('board' === $link['kind']) {
+            $this->fillBoardLink(
+                $group,
+                $link['id'],
+            );
+        } else {
+            $this->fillStatusLink(
+                $group,
+                $link['id'],
+            );
+        }
+
+        return $group;
     }
 
     /**
@@ -353,29 +327,266 @@ final class ScimGroupResolver
             );
     }
 
-    private function bodyGroup(string $localId): ?ResolvedScimGroup
+    /**
+     * The kind and identifier of a source key, or null for a custom group's key and for a shape
+     * the sync does not produce. The fixed keys are recognised before the body keys: a
+     * foundation hash carries letters, digits, hyphens and dots, never a colon, and never reads
+     * as one of the fixed keys.
+     *
+     * @return array{kind: string, id: string}|null
+     */
+    private function parseSourceKey(string $sourceKey): ?array
+    {
+        if (
+            str_starts_with(
+                $sourceKey,
+                ScimGroupKey::CUSTOM_SOURCE_KEY_PREFIX,
+            )
+        ) {
+            return null;
+        }
+
+        if (
+            self::BOARD_CURRENT === $sourceKey
+            || self::BOARD_RECENT === $sourceKey
+        ) {
+            return [
+                'kind' => 'board',
+                'id' => $sourceKey,
+            ];
+        }
+
+        if (
+            str_starts_with(
+                $sourceKey,
+                self::BOARD_FUNCTION_PREFIX,
+            )
+        ) {
+            return [
+                'kind' => 'board',
+                'id' => $sourceKey,
+            ];
+        }
+
+        if (
+            is_numeric($sourceKey)
+            && (int) $sourceKey >= 1
+        ) {
+            return [
+                'kind' => 'board',
+                'id' => $sourceKey,
+            ];
+        }
+
+        if (null !== ScimGroupStatus::tryFrom($sourceKey)) {
+            return [
+                'kind' => 'status',
+                'id' => $sourceKey,
+            ];
+        }
+
+        if (
+            str_ends_with(
+                $sourceKey,
+                self::BODY_INACTIVE_SUFFIX,
+            )
+        ) {
+            return [
+                'kind' => 'body',
+                'id' => $sourceKey,
+            ];
+        }
+
+        if (
+            str_contains(
+                $sourceKey,
+                ':',
+            )
+        ) {
+            return [
+                'kind' => 'body-function',
+                'id' => $sourceKey,
+            ];
+        }
+
+        return [
+            'kind' => 'body',
+            'id' => $sourceKey,
+        ];
+    }
+
+    private function fillBodyLink(
+        Group $group,
+        string $sourceKey,
+    ): void {
+        if (
+            str_ends_with(
+                $sourceKey,
+                self::BODY_INACTIVE_SUFFIX,
+            )
+        ) {
+            $group->inactiveSeat = true;
+            $sourceKey = substr(
+                $sourceKey,
+                0,
+                -strlen(self::BODY_INACTIVE_SUFFIX),
+            );
+        }
+
+        $group->organ = $this->organRepository->findByFoundationHash($sourceKey);
+    }
+
+    private function fillBodyFunctionLink(
+        Group $group,
+        string $sourceKey,
+    ): void {
+        $separator = strrpos(
+            $sourceKey,
+            ':',
+        );
+        if (false === $separator) {
+            return;
+        }
+
+        $group->organ = $this->organRepository->findByFoundationHash(
+            substr(
+                $sourceKey,
+                0,
+                $separator,
+            ),
+        );
+        $group->organFunction = InstallationFunctions::tryFrom(
+            substr(
+                $sourceKey,
+                $separator + 1,
+            ),
+        );
+    }
+
+    private function fillBoardLink(
+        Group $group,
+        string $sourceKey,
+    ): void {
+        if (
+            self::BOARD_CURRENT === $sourceKey
+            || self::BOARD_RECENT === $sourceKey
+            || str_starts_with(
+                $sourceKey,
+                self::BOARD_FUNCTION_PREFIX,
+            )
+        ) {
+            $group->boardMarker = $sourceKey;
+
+            return;
+        }
+
+        $group->boardYear = (int) $sourceKey + ScimGroupKey::FOUNDING_FIRST_YEAR;
+    }
+
+    private function fillStatusLink(
+        Group $group,
+        string $sourceKey,
+    ): void {
+        $group->status = ScimGroupStatus::from($sourceKey);
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function bodySourceKeys(): array
+    {
+        $keys = [];
+        $organRefs = $this->organRefs();
+
+        foreach ($organRefs as $organRef) {
+            $keys[] = $organRef['hash'];
+            if (!$organRef['allowsInactive']) {
+                continue;
+            }
+
+            $keys[] = $organRef['hash'] . self::BODY_INACTIVE_SUFFIX;
+        }
+
+        foreach ($this->organMemberRepository->findAllFunctionRefsByOrgan() as $organId => $functions) {
+            $hash = $organRefs[$organId]['hash'] ?? null;
+            if (null === $hash) {
+                continue;
+            }
+
+            foreach ($functions as $function) {
+                if ($function->isAdministrative()) {
+                    continue;
+                }
+
+                $keys[] = self::bodyFunctionKey(
+                    $hash,
+                    $function,
+                );
+            }
+        }
+
+        return $keys;
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function boardSourceKeys(): array
+    {
+        $keys = [
+            self::BOARD_CURRENT,
+            self::BOARD_RECENT,
+        ];
+        foreach ($this->boardMemberRepository->findInstallationYears() as $firstYear) {
+            $keys[] = (string) ($firstYear - ScimGroupKey::FOUNDING_FIRST_YEAR);
+        }
+
+        // Every board function, current and Plus: a function the board never used still gets both
+        // drops, so a first installation does not wait for the next full sweep.
+        foreach (BoardFunctions::cases() as $function) {
+            $keys[] = self::boardFunctionKey($function);
+            $keys[] = self::boardFunctionKey($function) . self::BOARD_FUNCTION_PLUS_SUFFIX;
+        }
+
+        return $keys;
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function statusSourceKeys(): array
+    {
+        $keys = [];
+        foreach (ScimGroupStatus::cases() as $status) {
+            $keys[] = $status->value;
+        }
+
+        return $keys;
+    }
+
+    private function bodyGroup(string $sourceKey): ?ResolvedScimGroup
     {
         if (
             str_ends_with(
-                $localId,
+                $sourceKey,
                 self::BODY_INACTIVE_SUFFIX,
             )
         ) {
             return $this->inactiveBodyGroup(substr(
-                $localId,
+                $sourceKey,
                 0,
                 -strlen(self::BODY_INACTIVE_SUFFIX),
             ));
         }
 
-        $organ = $this->organRepository->findByFoundationHash($localId);
+        $organ = $this->organRepository->findByFoundationHash($sourceKey);
         if (null === $organ) {
             return null;
         }
 
         $key = $this->bodyKey(
             $organ,
-            $localId,
+            $sourceKey,
         );
 
         $memberLidnrs = null === $organ->abrogationDate
@@ -438,13 +649,13 @@ final class ScimGroupResolver
     }
 
     /**
-     * The current officeholders of one function within a body. The local id is the body's
+     * The current officeholders of one function within a body. The source key is the body's
      * foundation hash followed by the function's Dutch value.
      */
-    private function bodyFunctionGroup(string $localId): ?ResolvedScimGroup
+    private function bodyFunctionGroup(string $sourceKey): ?ResolvedScimGroup
     {
         $separator = strrpos(
-            $localId,
+            $sourceKey,
             ':',
         );
         if (false === $separator) {
@@ -452,11 +663,11 @@ final class ScimGroupResolver
         }
 
         $foundationHash = substr(
-            $localId,
+            $sourceKey,
             0,
             $separator,
         );
-        $function = InstallationFunctions::tryFrom(substr($localId, $separator + 1));
+        $function = InstallationFunctions::tryFrom(substr($sourceKey, $separator + 1));
         if (
             null === $function
             || $function->isAdministrative()
@@ -581,7 +792,7 @@ final class ScimGroupResolver
             );
         }
 
-        // The local id carries the function's Dutch value, which is what the decisions write.
+        // The source key carries the function's Dutch value, which is what the decisions write.
         $function = BoardFunctions::tryFrom($name);
         if (null === $function) {
             return null;
@@ -608,7 +819,7 @@ final class ScimGroupResolver
     }
 
     /**
-     * The local id of a body function group. The foundation hash names the body and the
+     * The source key of a body function group. The foundation hash names the body and the
      * function's Dutch value is the stable identity the decisions carry.
      */
     public static function bodyFunctionKey(
@@ -619,7 +830,7 @@ final class ScimGroupResolver
     }
 
     /**
-     * The local id of a board function drop. The function's Dutch value is the stable identity
+     * The source key of a board function drop. The function's Dutch value is the stable identity
      * the decisions carry; the display name and external id render the English case name.
      */
     public static function boardFunctionKey(BoardFunctions $function): string
@@ -629,48 +840,29 @@ final class ScimGroupResolver
 
     private function statusGroup(string $statusId): ?ResolvedScimGroup
     {
-        if (self::STATUS_MEMBERS === $statusId) {
-            $key = ScimGroupKey::formalMembers();
-            $memberLidnrs = $this->activeFormalMembers();
-
-            return new ResolvedScimGroup(
-                displayName: $key->displayName,
-                externalId: $key->externalId,
-                memberLidnrs: $memberLidnrs,
-            );
-        }
-
-        if (self::STATUS_GRADUATES === $statusId) {
-            $key = ScimGroupKey::graduates();
-
-            return new ResolvedScimGroup(
-                displayName: $key->displayName,
-                externalId: $key->externalId,
-                memberLidnrs: $this->memberRepository->findActiveLidnrsByType(MembershipTypes::Graduate),
-            );
-        }
-
-        if (self::STATUS_KEYHOLDERS === $statusId) {
-            $key = ScimGroupKey::keyholders();
-
-            return new ResolvedScimGroup(
-                displayName: $key->displayName,
-                externalId: $key->externalId,
-                memberLidnrs: $this->keyholderRepository->findCurrentLidnrs(),
-            );
-        }
-
-        $type = MembershipTypes::tryFrom($statusId);
-        if (null === $type) {
+        $status = ScimGroupStatus::tryFrom($statusId);
+        if (null === $status) {
             return null;
         }
 
-        $key = ScimGroupKey::status($statusId);
+        $memberLidnrs = match ($status) {
+            ScimGroupStatus::Members => $this->activeFormalMembers(),
+            ScimGroupStatus::Graduates => $this->memberRepository->findActiveLidnrsByType(MembershipTypes::Graduate),
+            ScimGroupStatus::Keyholders => $this->keyholderRepository->findCurrentLidnrs(),
+            default => $this->memberRepository->findActiveLidnrsByType($status->membershipType()),
+        };
+
+        $key = match ($status) {
+            ScimGroupStatus::Members => ScimGroupKey::formalMembers(),
+            ScimGroupStatus::Graduates => ScimGroupKey::graduates(),
+            ScimGroupStatus::Keyholders => ScimGroupKey::keyholders(),
+            default => ScimGroupKey::status($status->value),
+        };
 
         return new ResolvedScimGroup(
             displayName: $key->displayName,
             externalId: $key->externalId,
-            memberLidnrs: $this->memberRepository->findActiveLidnrsByType($type),
+            memberLidnrs: $memberLidnrs,
         );
     }
 
@@ -680,7 +872,7 @@ final class ScimGroupResolver
      * returned on purpose: after a type change the old group has to be reconciled too, and the
      * membership handler computes that group's current membership from the projection.
      *
-     * @return list<ResolvedScimGroupRef>
+     * @return list<string>
      */
     private function statusRefsForMember(int $lidnr): array
     {
@@ -689,30 +881,16 @@ final class ScimGroupResolver
             return [];
         }
 
-        $refs = [];
-        foreach (MembershipTypes::cases() as $type) {
-            $refs[] = new ResolvedScimGroupRef(
-                ScimLocalTypes::Status,
-                $type->value,
-            );
+        $keys = [];
+        foreach (ScimGroupStatus::cases() as $status) {
+            $keys[] = $status->value;
         }
 
-        $refs[] = new ResolvedScimGroupRef(
-            ScimLocalTypes::Status,
-            self::STATUS_MEMBERS,
-        );
-        $refs[] = new ResolvedScimGroupRef(
-            ScimLocalTypes::Status,
-            self::STATUS_GRADUATES,
-        );
         if ($member->isKeyholder()) {
-            $refs[] = new ResolvedScimGroupRef(
-                ScimLocalTypes::Status,
-                self::STATUS_KEYHOLDERS,
-            );
+            $keys[] = self::STATUS_KEYHOLDERS;
         }
 
-        return $refs;
+        return $keys;
     }
 
     /**

@@ -118,7 +118,7 @@
                 {% endif %}
 
                 {{ sidebar.section('bodies', 'fa-sitemap', 'Bodies'|trans,
-                    route starts with 'admin/bodies' or route starts with 'decision_organ', [
+                    route starts with 'admin/bodies' or route starts with 'decision_organ' or route starts with 'admin/scim-sync/groups', [
                     {
                         'href': path('admin/bodies/index'),
                         'label': 'Overview'|trans,
@@ -141,6 +141,11 @@
                         'label': 'Functions'|trans,
                         'active': 'decision_organ_functions' == route,
                     } : null,
+                    {
+                        'href': path('admin/scim-sync/groups'),
+                        'label': 'Groups'|trans,
+                        'active': route starts with 'admin/scim-sync/groups',
+                    },
                 ]|filter(child => child is not null)) }}
 
                 {% if register %}

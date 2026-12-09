@@ -6,12 +6,12 @@ namespace App\Tests\Integration\Controller\User;
 
 use App\Controller\User\ScimSyncController;
 use App\Entity\Application\Enums\AlertTypes;
-use App\Entity\User\Enums\ScimLocalTypes;
 use App\Entity\User\User;
 use App\Message\Scim\SyncGroupMessage;
 use App\Message\Scim\SyncUserMessage;
 use App\Repository\Decision\MemberRepository;
 use App\Repository\Decision\OrganRepository;
+use App\Repository\User\GroupRepository;
 use App\Service\Scim\ScimGroupResolver;
 use App\Service\Scim\ScimSyncDispatcher;
 use App\Service\Scim\ScimSyncStatusProvider;
@@ -276,6 +276,7 @@ final class ScimSyncControllerTest extends DatabaseTestCase
             new ScimSyncDispatcher(
                 $this->bus,
                 $memberRepository,
+                $container->get(GroupRepository::class),
                 $container->get(ScimGroupResolver::class),
                 $scimEnabled,
             ),
@@ -293,11 +294,9 @@ final class ScimSyncControllerTest extends DatabaseTestCase
     private function aBodyHash(): string
     {
         foreach (
-            self::getContainer()->get(ScimGroupResolver::class)->allGroupRefs() as $ref
+            self::getContainer()->get(OrganRepository::class)->findAllForSyncSelect() as $organ
         ) {
-            if (ScimLocalTypes::Body === $ref->localType) {
-                return $ref->localId;
-            }
+            return $organ->foundation->getHash();
         }
 
         self::fail('The seed projection holds no body.');

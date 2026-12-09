@@ -9,7 +9,6 @@
 {% endblock %}
 
 {% block contents %}
-    {% set types = enum('App\\Entity\\User\\Enums\\ScimLocalTypes') %}
 
     {% if not status.enabled %}
         <div class="alert alert-warning" role="alert">
@@ -74,7 +73,7 @@
                         </tbody>
                     </table>
 
-                    <h4 class="mt-3">{{ 'Linked objects'|trans }}</h4>
+                    <h4 class="mt-3">{{ 'Objects the source manages'|trans }}</h4>
                     <table class="table align-middle mb-0">
                         <thead>
                             <tr>
@@ -84,24 +83,12 @@
                         </thead>
                         <tbody>
                             <tr>
-                                <td>{{ 'Members'|trans }}</td>
-                                <td class="text-end">{{ status.counts[types.User.value] ?? 0 }}</td>
+                                <td>{{ 'Member accounts'|trans }}</td>
+                                <td class="text-end">{{ status.memberCount }}</td>
                             </tr>
                             <tr>
-                                <td>{{ 'Bodies'|trans }}</td>
-                                <td class="text-end">{{ status.counts[types.Body.value] ?? 0 }}</td>
-                            </tr>
-                            <tr>
-                                <td>{{ 'Body functions'|trans }}</td>
-                                <td class="text-end">{{ status.counts[types.BodyFunction.value] ?? 0 }}</td>
-                            </tr>
-                            <tr>
-                                <td>{{ 'Boards'|trans }}</td>
-                                <td class="text-end">{{ status.counts[types.Board.value] ?? 0 }}</td>
-                            </tr>
-                            <tr>
-                                <td>{{ 'Statuses'|trans }}</td>
-                                <td class="text-end">{{ status.counts[types.Status.value] ?? 0 }}</td>
+                                <td>{{ 'Groups'|trans }}</td>
+                                <td class="text-end">{{ status.groupCount }}</td>
                             </tr>
                         </tbody>
                     </table>
@@ -119,7 +106,7 @@
                         <p class="text-muted mb-0">{{ 'Nothing can be pushed while the sync is disabled.'|trans }}</p>
                     {% else %}
                         <p class="text-muted">
-                            {{ 'A push is dispatched to the worker queue and runs there; an object whose payload is unchanged is skipped. The nightly reconciliation additionally compares against what the source holds, which a push alone cannot see.'|trans }}
+                            {{ 'A push is dispatched to the worker queue and runs there; every push carries the full state, so it repairs whatever the source changed out of band. The nightly reconciliation additionally deactivates accounts of members the register no longer holds.'|trans }}
                         </p>
 
                         <form method="post" action="{{ path('admin/scim-sync/reconcile') }}" class="mb-3">
@@ -169,6 +156,13 @@
                                 </button>
                             </div>
                         </form>
+
+                        <hr>
+
+                        <a href="{{ path('admin/scim-sync/groups') }}" class="btn btn-outline-secondary">
+                            <span class="fas fa-sitemap" aria-hidden="true"></span>
+                            {{ 'Manage a body\'s groups'|trans }}
+                        </a>
                     {% endif %}
                 </div>
             </div>
@@ -177,63 +171,48 @@
 
     <div class="panel mt-3">
         <div class="panel-heading">
-            <h3 class="mb-0">{{ 'Failed pushes'|trans }}</h3>
+            <h3 class="mb-0">{{ 'Association-wide drops'|trans }}</h3>
         </div>
         <div class="panel-body">
-            {% if status.failing is empty %}
-                <p class="text-muted mb-0">{{ 'No push has failed. The worker records the error text here when one does.'|trans }}</p>
-            {% else %}
-                <div class="table-responsive">
-                    <table class="table align-middle">
-                        <thead>
+            <p class="text-muted">
+                {{ 'The board and status drops are derived from the register and read-only; their membership follows the projection. A push failure leaves the last sync timestamp stale; the worker records the error text in its failed transport and the logs.'|trans }}
+            </p>
+            <div class="table-responsive">
+                <table class="table align-middle mb-0">
+                    <thead>
+                        <tr>
+                            <th>{{ 'Group'|trans }}</th>
+                            <th>{{ 'Remote id'|trans }}</th>
+                            <th>{{ 'Last synced'|trans }}</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for drop in status.associationWide %}
                             <tr>
-                                <th>{{ 'Kind'|trans }}</th>
-                                <th>{{ 'Object'|trans }}</th>
-                                <th>{{ 'Remote id'|trans }}</th>
-                                <th>{{ 'Error'|trans }}</th>
-                                <th>{{ 'Last synced'|trans }}</th>
+                                <td><code>{{ drop.displayName }}</code></td>
+                                <td>
+                                    {% if drop.scimId %}
+                                        <code>{{ drop.scimId }}</code>
+                                    {% else %}
+                                        <small class="text-muted">{{ 'Never pushed'|trans }}</small>
+                                    {% endif %}
+                                </td>
+                                <td>
+                                    {% if drop.scimSyncedAt %}
+                                        <small>{{ drop.scimSyncedAt|date('Y-m-d H:i') }}</small>
+                                    {% else %}
+                                        <small class="text-muted">{{ 'Never'|trans }}</small>
+                                    {% endif %}
+                                </td>
                             </tr>
-                        </thead>
-                        <tbody>
-                            {% for failure in status.failing %}
-                                <tr>
-                                    <td>
-                                        {% if types.User == failure.localType %}
-                                            {{ 'Account'|trans }}
-                                        {% elseif types.Body == failure.localType %}
-                                            {{ 'Body'|trans }}
-                                        {% elseif types.BodyFunction == failure.localType %}
-                                            {{ 'Body function'|trans }}
-                                        {% elseif types.Board == failure.localType %}
-                                            {{ 'Board'|trans }}
-                                        {% else %}
-                                            {{ 'Status'|trans }}
-                                        {% endif %}
-                                    </td>
-                                    <td>
-                                        {% if failure.displayName %}
-                                            <code>{{ failure.displayName }}</code>
-                                        {% elseif types.User == failure.localType %}
-                                            {{ 'Member %lidnr%'|trans({'%lidnr%': failure.localId}) }}
-                                        {% else %}
-                                            <code>{{ failure.localId }}</code>
-                                        {% endif %}
-                                    </td>
-                                    <td><code>{{ failure.remoteId }}</code></td>
-                                    <td class="text-break"><small class="text-danger">{{ failure.error }}</small></td>
-                                    <td>
-                                        {% if failure.lastSyncedAt %}
-                                            <small class="text-muted">{{ failure.lastSyncedAt|date('Y-m-d H:i') }}</small>
-                                        {% else %}
-                                            <small class="text-muted">{{ 'Never'|trans }}</small>
-                                        {% endif %}
-                                    </td>
-                                </tr>
-                            {% endfor %}
-                        </tbody>
-                    </table>
-                </div>
-            {% endif %}
+                        {% else %}
+                            <tr>
+                                <td colspan="3" class="text-center text-muted py-4">{{ 'No drops have been pushed yet.'|trans }}</td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
         </div>
     </div>
 {% endblock %}

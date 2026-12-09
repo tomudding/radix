@@ -5,12 +5,13 @@ declare(strict_types=1);
 namespace App\Tests\Integration\Service\Scim;
 
 use App\Entity\Database\Enums\InstallationFunctions;
+use App\Entity\Database\SubDecision;
 use App\Entity\Database\SubDecision\Board\Installation as LedgerBoardInstallation;
 use App\Entity\Database\SubDecision\Installation as LedgerOrganInstallation;
 use App\Entity\Database\SubDecision\Key\Granting as LedgerKeyGranting;
-use App\Entity\User\Enums\ScimLocalTypes;
 use App\Message\Scim\SyncGroupMessage;
 use App\Repository\Decision\MemberRepository;
+use App\Repository\User\GroupRepository;
 use App\Service\Scim\ScimGroupResolver;
 use App\Service\Scim\ScimSyncDispatcher;
 use App\Tests\Integration\DatabaseTestCase;
@@ -28,37 +29,17 @@ use function sprintf;
 /**
  * The register writes the dispatcher reacts to: a key grant or withdrawal dispatches the fixed
  * keyholders group, a board installation the current and recent drops plus the function drop of
- * the seat it fills.
+ * the seat it fills, and every message carries the group's source key.
  */
 #[CoversClass(ScimSyncDispatcher::class)]
 final class ScimSyncDispatcherTest extends DatabaseTestCase
 {
     public function testAKeyGrantingDispatchesTheKeyholdersGroup(): void
     {
-        $database = self::getContainer()->get('doctrine')->getManager('database');
-        self::assertInstanceOf(
-            EntityManagerInterface::class,
-            $database,
-        );
-        $granting = $database->getRepository(LedgerKeyGranting::class)->findOneBy([]);
+        $granting = self::ledger()->getRepository(LedgerKeyGranting::class)->findOneBy([]);
         self::assertNotNull($granting);
 
-        $dispatched = [];
-        $bus = self::createStub(MessageBusInterface::class);
-        $bus->method('dispatch')
-            ->willReturnCallback(static function (object $message, array $context = []) use (&$dispatched): Envelope {
-                $dispatched[] = $message;
-
-                return new Envelope($message);
-            });
-
-        $dispatcher = new ScimSyncDispatcher(
-            $bus,
-            self::getContainer()->get(MemberRepository::class),
-            self::getContainer()->get(ScimGroupResolver::class),
-            true,
-        );
-        $dispatcher->subDecisionChanged($granting);
+        $dispatched = $this->dispatchFor($granting);
 
         self::assertCount(
             1,
@@ -69,41 +50,17 @@ final class ScimSyncDispatcherTest extends DatabaseTestCase
             $dispatched[0],
         );
         self::assertSame(
-            ScimLocalTypes::Status,
-            $dispatched[0]->getLocalType(),
-        );
-        self::assertSame(
             ScimGroupResolver::STATUS_KEYHOLDERS,
-            $dispatched[0]->getLocalId(),
+            $dispatched[0]->getSourceKey(),
         );
     }
 
     public function testABoardInstallationDispatchesTheBoardDropsAndItsFunction(): void
     {
-        $database = self::getContainer()->get('doctrine')->getManager('database');
-        self::assertInstanceOf(
-            EntityManagerInterface::class,
-            $database,
-        );
-        $installation = $database->getRepository(LedgerBoardInstallation::class)->findOneBy([]);
+        $installation = self::ledger()->getRepository(LedgerBoardInstallation::class)->findOneBy([]);
         self::assertNotNull($installation);
 
-        $dispatched = [];
-        $bus = self::createStub(MessageBusInterface::class);
-        $bus->method('dispatch')
-            ->willReturnCallback(static function (object $message, array $context = []) use (&$dispatched): Envelope {
-                $dispatched[] = $message;
-
-                return new Envelope($message);
-            });
-
-        $dispatcher = new ScimSyncDispatcher(
-            $bus,
-            self::getContainer()->get(MemberRepository::class),
-            self::getContainer()->get(ScimGroupResolver::class),
-            true,
-        );
-        $dispatcher->subDecisionChanged($installation);
+        $dispatched = $this->dispatchFor($installation);
 
         $boardKeys = [
             ScimGroupResolver::BOARD_CURRENT,
@@ -121,21 +78,16 @@ final class ScimSyncDispatcherTest extends DatabaseTestCase
         self::assertSame(
             $boardKeys,
             array_map(
-                static fn (SyncGroupMessage $message): string => $message->getLocalId(),
+                static fn (SyncGroupMessage $message): string => $message->getSourceKey(),
                 array_values($boardMessages),
             ),
         );
     }
 
-    public function testAnOrganInstallationDispatchesItsFunctionGroup(): void
+    public function testAnOrganInstallationDispatchesItsBodyAndFunctionGroups(): void
     {
-        $database = self::getContainer()->get('doctrine')->getManager('database');
-        self::assertInstanceOf(
-            EntityManagerInterface::class,
-            $database,
-        );
         $installation = null;
-        foreach ($database->getRepository(LedgerOrganInstallation::class)->findAll() as $candidate) {
+        foreach (self::ledger()->getRepository(LedgerOrganInstallation::class)->findAll() as $candidate) {
             if (InstallationFunctions::Chair === $candidate->function) {
                 $installation = $candidate;
 
@@ -145,57 +97,30 @@ final class ScimSyncDispatcherTest extends DatabaseTestCase
 
         self::assertNotNull($installation);
 
-        $dispatched = [];
-        $bus = self::createStub(MessageBusInterface::class);
-        $bus->method('dispatch')
-            ->willReturnCallback(static function (object $message, array $context = []) use (&$dispatched): Envelope {
-                $dispatched[] = $message;
+        $dispatched = $this->dispatchFor($installation);
 
-                return new Envelope($message);
-            });
-
-        $dispatcher = new ScimSyncDispatcher(
-            $bus,
-            self::getContainer()->get(MemberRepository::class),
-            self::getContainer()->get(ScimGroupResolver::class),
-            true,
-        );
-        $dispatcher->subDecisionChanged($installation);
-
-        $functionMessages = array_values(array_filter(
-            $dispatched,
-            static fn (object $message): bool => $message instanceof SyncGroupMessage
-                && ScimLocalTypes::BodyFunction === $message->getLocalType(),
-        ));
-        self::assertCount(
-            1,
-            $functionMessages,
+        $functionKey = ScimGroupResolver::bodyFunctionKey(
+            $this->foundationKey($installation),
+            InstallationFunctions::Chair,
         );
         self::assertSame(
-            ScimGroupResolver::bodyFunctionKey(
-                sprintf(
-                    '%s-%d.%d.%d.%d',
-                    $installation->foundation->getMeetingType()->value,
-                    $installation->foundation->getMeetingNumber(),
-                    $installation->foundation->getDecisionPoint(),
-                    $installation->foundation->getDecisionNumber(),
-                    $installation->foundation->sequence,
-                ),
-                InstallationFunctions::Chair,
+            [
+                $this->foundationKey($installation),
+                $functionKey,
+            ],
+            array_map(
+                static fn (object $message): string => $message instanceof SyncGroupMessage
+                    ? $message->getSourceKey()
+                    : '',
+                $dispatched,
             ),
-            $functionMessages[0]->getLocalId(),
         );
     }
 
-    public function testAnOrganInstallationDispatchesItsBodyGroup(): void
+    public function testAnOrganInstallationOfTheMemberFunctionDispatchesOnlyTheBodyGroup(): void
     {
-        $database = self::getContainer()->get('doctrine')->getManager('database');
-        self::assertInstanceOf(
-            EntityManagerInterface::class,
-            $database,
-        );
         $installation = null;
-        foreach ($database->getRepository(LedgerOrganInstallation::class)->findAll() as $candidate) {
+        foreach (self::ledger()->getRepository(LedgerOrganInstallation::class)->findAll() as $candidate) {
             if (InstallationFunctions::Member === $candidate->function) {
                 $installation = $candidate;
 
@@ -204,8 +129,42 @@ final class ScimSyncDispatcherTest extends DatabaseTestCase
         }
 
         self::assertNotNull($installation);
-        $foundation = $installation->foundation;
 
+        $dispatched = $this->dispatchFor($installation);
+
+        $groupMessages = array_values(array_filter(
+            $dispatched,
+            static fn (object $message): bool => $message instanceof SyncGroupMessage,
+        ));
+        self::assertCount(
+            1,
+            $groupMessages,
+        );
+        self::assertSame(
+            $this->foundationKey($installation),
+            $groupMessages[0]->getSourceKey(),
+        );
+    }
+
+    /**
+     * The ledger manager: the subdecisions the dispatcher reacts to live on it.
+     */
+    private static function ledger(): EntityManagerInterface
+    {
+        $database = self::getContainer()->get('doctrine')->getManager('database');
+        self::assertInstanceOf(
+            EntityManagerInterface::class,
+            $database,
+        );
+
+        return $database;
+    }
+
+    /**
+     * @return list<object>
+     */
+    private function dispatchFor(SubDecision $subDecision): array
+    {
         $dispatched = [];
         $bus = self::createStub(MessageBusInterface::class);
         $bus->method('dispatch')
@@ -215,33 +174,32 @@ final class ScimSyncDispatcherTest extends DatabaseTestCase
                 return new Envelope($message);
             });
 
+        $container = self::getContainer();
         $dispatcher = new ScimSyncDispatcher(
             $bus,
-            self::getContainer()->get(MemberRepository::class),
-            self::getContainer()->get(ScimGroupResolver::class),
+            $container->get(MemberRepository::class),
+            $container->get(GroupRepository::class),
+            $container->get(ScimGroupResolver::class),
             true,
         );
-        $dispatcher->subDecisionChanged($installation);
+        $dispatcher->subDecisionChanged($subDecision);
 
-        $bodyMessages = array_filter(
-            $dispatched,
-            static fn (object $message): bool => $message instanceof SyncGroupMessage
-                && ScimLocalTypes::Body === $message->getLocalType(),
-        );
-        self::assertCount(
-            1,
-            $bodyMessages,
-        );
-        self::assertSame(
-            sprintf(
-                '%s-%d.%d.%d.%d',
-                $foundation->getMeetingType()->value,
-                $foundation->getMeetingNumber(),
-                $foundation->getDecisionPoint(),
-                $foundation->getDecisionNumber(),
-                $foundation->sequence,
-            ),
-            array_values($bodyMessages)[0]->getLocalId(),
+        return $dispatched;
+    }
+
+    /**
+     * The projection's form of the installation's foundation key: the same composite the
+     * dispatcher renders, which is the body group's source key.
+     */
+    private function foundationKey(LedgerOrganInstallation $installation): string
+    {
+        return sprintf(
+            '%s-%d.%d.%d.%d',
+            $installation->foundation->getMeetingType()->value,
+            $installation->foundation->getMeetingNumber(),
+            $installation->foundation->getDecisionPoint(),
+            $installation->foundation->getDecisionNumber(),
+            $installation->foundation->sequence,
         );
     }
 }

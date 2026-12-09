@@ -6,11 +6,6 @@ namespace App\Service\Scim;
 
 use function array_filter;
 use function array_map;
-use function hash;
-use function json_encode;
-
-use const JSON_UNESCAPED_SLASHES;
-use const JSON_UNESCAPED_UNICODE;
 
 /**
  * A user as the SCIM client speaks it. The mapper fills everything except {@see $remoteId},
@@ -68,19 +63,5 @@ final readonly class ScimUser
         }
 
         return $payload;
-    }
-
-    /**
-     * A hash of the wire payload, so a handler can skip a sync that would change nothing.
-     */
-    public function payloadHash(): string
-    {
-        return hash(
-            'sha256',
-            (string) json_encode(
-                $this->toArray(),
-                JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES,
-            ),
-        );
     }
 }

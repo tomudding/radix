@@ -18,16 +18,16 @@ use App\Entity\Database\SubDecision\Installation;
 use App\Entity\Database\SubDecision\Key\Granting as KeyGranting;
 use App\Entity\Database\SubDecision\Key\Withdrawal as KeyWithdrawal;
 use App\Entity\Decision\SubDecision\Foundation as DecisionFoundation;
-use App\Entity\User\Enums\ScimLocalTypes;
 use App\Message\Scim\SyncGroupMessage;
 use App\Message\Scim\SyncUserMessage;
 use App\Repository\Decision\MemberRepository;
+use App\Repository\User\GroupRepository;
 use Symfony\Component\Messenger\MessageBusInterface;
 
 /**
  * Dispatches the SCIM sync messages, either for a register write or on an administrator's
  * request from the sync page. Every handler re-reads the state itself, so only identifiers
- * travel.
+ * travel: a member's lidnr, or a group's source key.
  *
  * A body write dispatches the body group and the function group of the seat it changes; a board
  * write dispatches the board drops the change lands in, including the function drop of the
@@ -35,13 +35,14 @@ use Symfony\Component\Messenger\MessageBusInterface;
  * per-year board groups are left to the reconciliation, which enumerates every year; a dispatch
  * only needs the current and recent drops to stay current. The administrator's requests reuse
  * the same messages: a per-object sync for one body or member, or the full sweep that dispatches
- * every member and group the projection has.
+ * every member and group the projection and the group table have.
  */
 final readonly class ScimSyncDispatcher
 {
     public function __construct(
         private MessageBusInterface $messageBus,
         private MemberRepository $memberRepository,
+        private GroupRepository $groupRepository,
         private ScimGroupResolver $groupResolver,
         private bool $scimEnabled,
     ) {
@@ -62,35 +63,28 @@ final readonly class ScimSyncDispatcher
     /**
      * A member has been removed from the register.
      *
-     * The groups the member was in are passed in, read while the projection still held them. The
-     * user message deactivates the account; the group sync removes the member from
-     * whatever the source still lists once the projection no longer holds the member.
+     * The account itself is left to the nightly reconciliation, which deactivates it from the
+     * source's own listing; the groups the member was in are passed in, read while the
+     * projection still held them, and synced again so the member drops out of them at once.
      *
-     * @param list<ResolvedScimGroupRef> $refs
+     * @param list<string> $refs
      */
-    public function memberRemoved(
-        int $lidnr,
-        array $refs,
-    ): void {
+    public function memberRemoved(array $refs): void
+    {
         if (!$this->scimEnabled) {
             return;
         }
 
-        $this->memberChanged($lidnr);
-
         foreach ($refs as $ref) {
-            $this->messageBus->dispatch(new SyncGroupMessage(
-                $ref->localType,
-                $ref->localId,
-            ));
+            $this->messageBus->dispatch(new SyncGroupMessage($ref));
         }
     }
 
     /**
-     * The group references a member belongs to, read before a deletion removes the member from
+     * The group source keys a member belongs to, read before a deletion removes the member from
      * the projection.
      *
-     * @return list<ResolvedScimGroupRef>
+     * @return list<string>
      */
     public function refsForMember(int $lidnr): array
     {
@@ -112,36 +106,28 @@ final readonly class ScimSyncDispatcher
         }
 
         foreach ($this->affectedFoundations($subDecision) as $foundation) {
-            $hash = $this->projectionHash($foundation);
             $this->messageBus->dispatch(new SyncGroupMessage(
-                ScimLocalTypes::Body,
-                $hash,
+                $this->projectionHash($foundation),
             ));
         }
 
         $seen = [];
         foreach ($this->bodyFunctionRefs($subDecision) as $ref) {
             if (InstallationFunctions::InactiveMember === $ref['function']) {
-                $localType = ScimLocalTypes::Body;
-                $localId = $ref['hash'] . ScimGroupResolver::BODY_INACTIVE_SUFFIX;
+                $sourceKey = $ref['hash'] . ScimGroupResolver::BODY_INACTIVE_SUFFIX;
             } else {
-                $localType = ScimLocalTypes::BodyFunction;
-                $localId = ScimGroupResolver::bodyFunctionKey(
+                $sourceKey = ScimGroupResolver::bodyFunctionKey(
                     $ref['hash'],
                     $ref['function'],
                 );
             }
 
-            $key = $localType->value . ':' . $localId;
-            if (isset($seen[$key])) {
+            if (isset($seen[$sourceKey])) {
                 continue;
             }
 
-            $seen[$key] = true;
-            $this->messageBus->dispatch(new SyncGroupMessage(
-                $localType,
-                $localId,
-            ));
+            $seen[$sourceKey] = true;
+            $this->messageBus->dispatch(new SyncGroupMessage($sourceKey));
         }
 
         // A key grant changes who holds a key, so the fixed keyholders group is dispatched too.
@@ -150,7 +136,6 @@ final readonly class ScimSyncDispatcher
             || $subDecision instanceof KeyWithdrawal
         ) {
             $this->messageBus->dispatch(new SyncGroupMessage(
-                ScimLocalTypes::Status,
                 ScimGroupResolver::STATUS_KEYHOLDERS,
             ));
         }
@@ -165,17 +150,11 @@ final readonly class ScimSyncDispatcher
                 ScimGroupResolver::BOARD_RECENT,
             ] as $boardKey
         ) {
-            $this->messageBus->dispatch(new SyncGroupMessage(
-                ScimLocalTypes::Board,
-                $boardKey,
-            ));
+            $this->messageBus->dispatch(new SyncGroupMessage($boardKey));
         }
 
         foreach ($this->boardFunctionKeys($subDecision) as $functionKey) {
-            $this->messageBus->dispatch(new SyncGroupMessage(
-                ScimLocalTypes::Board,
-                $functionKey,
-            ));
+            $this->messageBus->dispatch(new SyncGroupMessage($functionKey));
         }
     }
 
@@ -270,18 +249,15 @@ final readonly class ScimSyncDispatcher
             return;
         }
 
-        foreach ($this->groupResolver->refsForBody($foundationHash) as $ref) {
-            $this->messageBus->dispatch(new SyncGroupMessage(
-                $ref->localType,
-                $ref->localId,
-            ));
+        foreach ($this->groupResolver->refsForBody($foundationHash) as $sourceKey) {
+            $this->messageBus->dispatch(new SyncGroupMessage($sourceKey));
         }
     }
 
     /**
-     * The full sweep an administrator asks for: every member and every group the projection has.
-     * The handlers skip the push for an object whose payload is unchanged but still probe the
-     * source for membership drift; drift that a register write never touched is what this repairs.
+     * The full sweep an administrator asks for: every member, every local-only group the
+     * projection has, and every custom group the group table holds. Every push is unconditional,
+     * so the sweep repairs whatever a register write never touched.
      */
     public function syncAll(): void
     {
@@ -293,11 +269,12 @@ final readonly class ScimSyncDispatcher
             $this->messageBus->dispatch(new SyncUserMessage($member->lidnr));
         }
 
-        foreach ($this->groupResolver->allGroupRefs() as $ref) {
-            $this->messageBus->dispatch(new SyncGroupMessage(
-                $ref->localType,
-                $ref->localId,
-            ));
+        foreach ($this->groupResolver->allSourceKeys() as $sourceKey) {
+            $this->messageBus->dispatch(new SyncGroupMessage($sourceKey));
+        }
+
+        foreach ($this->groupRepository->findCustomSourceKeys() as $sourceKey) {
+            $this->messageBus->dispatch(new SyncGroupMessage($sourceKey));
         }
     }
 

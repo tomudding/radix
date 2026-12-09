@@ -4,20 +4,19 @@ declare(strict_types=1);
 
 namespace App\MessageHandler\Scim;
 
-use App\Entity\User\Enums\ScimLocalTypes;
-use App\Entity\User\ScimRemoteLink;
+use App\Entity\User\Group;
 use App\Exception\Scim\ScimException;
 use App\Exception\Scim\ScimNotFoundException;
 use App\Message\Scim\SyncGroupMessage;
 use App\Message\Scim\SyncUserMessage;
-use App\Repository\User\ScimRemoteLinkRepository;
+use App\Repository\Decision\MemberRepository;
+use App\Repository\User\GroupRepository;
 use App\Service\Scim\GroupScimMapper;
 use App\Service\Scim\GroupScimSource;
-use App\Service\Scim\ResolvedScimGroup;
 use App\Service\Scim\ScimClientInterface;
 use App\Service\Scim\ScimGroup;
+use App\Service\Scim\ScimGroupKey;
 use App\Service\Scim\ScimGroupResolver;
-use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
@@ -31,13 +30,13 @@ use function count;
 
 /**
  * Brings one group and its membership in line with the local state. The message carries the
- * local kind and identifier only, so a redelivery arrives at the same result as the original.
- * The group is resolved from the projection on each run, which is where the body, board and
- * status drops all come from. When the local payload differs from what the last sync left, the
- * full state is pushed; when it does not, the source is probed and only the membership delta is
- * patched, which is also what repairs a change made on the source side. A member without a
- * remote link is never sent as a local id: a sync of that user is dispatched instead, and that
- * handler syncs this group again once the link exists.
+ * group's source key only, so a redelivery arrives at the same result as the original. A
+ * local-only group is resolved from the projection on each run, which is where the body, board
+ * and status drops all come from, and its row keeps the display name and the SCIM state; a
+ * custom group pushes its stored membership. Every dispatched message pushes the full state,
+ * which is idempotent and repairs what the source changed out of band. A member without an SCIM
+ * id is never sent as a local id: a sync of that user is dispatched instead, and that handler
+ * syncs this group again once the id exists.
  */
 #[AsMessageHandler]
 class SyncGroupHandler
@@ -46,7 +45,8 @@ class SyncGroupHandler
         private readonly ScimClientInterface $client,
         private readonly GroupScimMapper $mapper,
         private readonly ScimGroupResolver $groupResolver,
-        private readonly ScimRemoteLinkRepository $linkRepository,
+        private readonly GroupRepository $groupRepository,
+        private readonly MemberRepository $memberRepository,
         #[Autowire(service: 'doctrine.orm.application_entity_manager')]
         private readonly EntityManagerInterface $entityManager,
         private readonly MessageBusInterface $messageBus,
@@ -57,277 +57,177 @@ class SyncGroupHandler
 
     public function __invoke(SyncGroupMessage $message): void
     {
+        $sourceKey = $message->getSourceKey();
+
         if (!$this->scimEnabled) {
             $this->logger->debug(
-                'SCIM is disabled; group {localType}:{localId} is not synced.',
-                [
-                    'localType' => $message->getLocalType()->value,
-                    'localId' => $message->getLocalId(),
-                ],
+                'SCIM is disabled; group {sourceKey} is not synced.',
+                ['sourceKey' => $sourceKey],
             );
 
             return;
         }
 
-        $group = $this->groupResolver->resolve(
-            $message->getLocalType(),
-            $message->getLocalId(),
+        $group = $this->groupRepository->findOneBy(
+            [
+                'sourceKey' => $sourceKey,
+            ],
         );
         if (null === $group) {
-            $this->logger->debug(
-                'SCIM group sync skipped; {localType} {localId} no longer exists.',
-                [
-                    'localType' => $message->getLocalType()->value,
-                    'localId' => $message->getLocalId(),
-                ],
-            );
-
-            return;
-        }
-
-        $memberRemoteIds = $this->resolvableMembership(
-            $message->getLocalType(),
-            $message->getLocalId(),
-            $group,
-        );
-        if (null === $memberRemoteIds) {
-            return;
-        }
-
-        $scimGroup = $this->mapper->map(
-            GroupScimSource::from(
-                $group,
-                $memberRemoteIds,
-            ),
-        );
-        $hash = $scimGroup->payloadHash();
-        $link = $this->linkRepository->findByLocal(
-            $message->getLocalType(),
-            $message->getLocalId(),
-        );
-        if (
-            null !== $link
-            && $hash === $link->payloadHash
-        ) {
-            // The local payload is what the last sync left behind; the source may still have
-            // drifted out of band. Probe it and patch the delta only, because the push below
-            // would skip an unchanged hash.
-            try {
-                $current = $this->client->patchGroupMembers(
-                    $link->remoteId,
-                    [],
-                    [],
-                );
-            } catch (ScimNotFoundException) {
-                // The remote group is gone; the link is stale. Drop it, and the push below
-                // recreates the object.
-                $this->entityManager->remove($link);
-                $this->entityManager->flush();
-                $link = null;
-            } catch (ScimException $exception) {
-                $this->fail(
-                    $message,
-                    $link,
-                    $exception,
-                );
-
-                throw $exception;
-            }
-
-            if (null !== $link) {
-                $add = array_values(
-                    array_diff(
-                        $memberRemoteIds,
-                        $current->memberRemoteIds,
-                    ),
-                );
-                $remove = array_values(
-                    array_diff(
-                        $current->memberRemoteIds,
-                        $memberRemoteIds,
-                    ),
-                );
-                if (
-                    [] !== $add
-                    || [] !== $remove
-                ) {
-                    try {
-                        $this->client->patchGroupMembers(
-                            $link->remoteId,
-                            $add,
-                            $remove,
-                        );
-                    } catch (ScimException $exception) {
-                        $this->fail(
-                            $message,
-                            $link,
-                            $exception,
-                        );
-
-                        throw $exception;
-                    }
-                }
-
-                $link->lastSyncedAt = new DateTimeImmutable();
-                $link->lastError = null;
-                $this->entityManager->flush();
-                $this->logger->info(
-                    'SCIM group {localType}:{localId} membership is in sync with remote id {remoteId}.',
-                    [
-                        'localType' => $message->getLocalType()->value,
-                        'localId' => $message->getLocalId(),
-                        'remoteId' => $link->remoteId,
-                    ],
+            // A local-only group gets its row on the first push. A custom group's row is never
+            // missing — it is created and deleted through the administration — so a message for
+            // its key after the row is gone is a late message, and the remote object is left for
+            // the reconciliation to report.
+            $resolved = $this->groupResolver->resolve($sourceKey);
+            if (null === $resolved) {
+                $this->logger->debug(
+                    'SCIM group sync skipped; source key {sourceKey} resolves to no group.',
+                    ['sourceKey' => $sourceKey],
                 );
 
                 return;
             }
+
+            $group = $this->groupResolver->groupFor(
+                $sourceKey,
+                $resolved->displayName,
+            );
+            if (null === $group) {
+                $this->logger->debug(
+                    'SCIM group sync skipped; source key {sourceKey} names no local group.',
+                    ['sourceKey' => $sourceKey],
+                );
+
+                return;
+            }
+
+            $this->entityManager->persist($group);
+            $this->entityManager->flush();
         }
+
+        if ($group->localOnly) {
+            $resolved = $this->groupResolver->resolve($sourceKey);
+            if (null === $resolved) {
+                // The group no longer resolves; the row stays, and the reconciliation reports
+                // the remote object if the source still holds it.
+                $this->logger->debug(
+                    'SCIM group sync skipped; {sourceKey} no longer resolves.',
+                    ['sourceKey' => $sourceKey],
+                );
+
+                return;
+            }
+
+            // The pushed name is the resolver's, so a body renamed by an abrogation heals on
+            // this push and the row keeps showing what the source holds.
+            $group->displayName = $resolved->displayName;
+            $displayName = $resolved->displayName;
+            $externalId = $resolved->externalId;
+            $memberLidnrs = $resolved->memberLidnrs;
+        } else {
+            $displayName = $group->displayName;
+            $externalId = ScimGroupKey::customExternalId(
+                (int) $group->id,
+            );
+            $memberLidnrs = $this->groupRepository->findMemberLidnrs($group);
+        }
+
+        $remoteIds = $this->memberRepository->findScimIds($memberLidnrs);
+        $missing = array_diff(
+            $memberLidnrs,
+            array_keys($remoteIds),
+        );
+        if ([] !== $missing) {
+            // A member without an SCIM id cannot be put in the group: the user sync goes first,
+            // and it re-triggers this group's membership once the id exists.
+            foreach ($missing as $lidnr) {
+                $this->messageBus->dispatch(new SyncUserMessage($lidnr));
+            }
+
+            $this->logger->debug(
+                'SCIM group sync of {sourceKey} is deferred; {count} member(s) have no SCIM id yet.',
+                [
+                    'sourceKey' => $sourceKey,
+                    'count' => count($missing),
+                ],
+            );
+
+            return;
+        }
+
+        $scimGroup = $this->mapper->map(
+            new GroupScimSource(
+                displayName: $displayName,
+                externalId: $externalId,
+                memberRemoteIds: array_values($remoteIds),
+            ),
+        );
 
         try {
             $remoteId = $this->sync(
-                $link,
+                $group,
                 $scimGroup,
             );
         } catch (ScimException $exception) {
-            $this->fail(
-                $message,
-                $link,
-                $exception,
+            // The error lives in the Messenger failed transport and the logs, not on the group:
+            // a failed push leaves the SCIM id as it was.
+            $this->logger->warning(
+                'SCIM group sync failed for {sourceKey} (remote id {remoteId}): {reason}',
+                [
+                    'sourceKey' => $sourceKey,
+                    'remoteId' => $group->scimId,
+                    'reason' => $exception->getMessage(),
+                ],
             );
 
             throw $exception;
         }
 
-        $this->store(
-            $message->getLocalType(),
-            $message->getLocalId(),
-            $remoteId,
-            $hash,
-        );
+        if (null === $remoteId) {
+            $this->logger->error(
+                'The SCIM source returned success without a remote id for {sourceKey}.',
+                ['sourceKey' => $sourceKey],
+            );
+
+            return;
+        }
+
+        $group->scimId = $remoteId;
+        $group->setScimSyncedAt();
+        $this->entityManager->flush();
+
         $this->logger->info(
-            'SCIM group {localType}:{localId} is in sync with remote id {remoteId}.',
+            'SCIM group {sourceKey} is in sync with remote id {remoteId}.',
             [
-                'localType' => $message->getLocalType()->value,
-                'localId' => $message->getLocalId(),
+                'sourceKey' => $sourceKey,
                 'remoteId' => $remoteId,
             ],
         );
     }
 
     /**
-     * @return list<string>|null The remote ids of the group's members, or null when a member has
-     * no link yet and a sync of that user has been dispatched instead
+     * Pushes the full state, updating the object the SCIM id names or creating it when there is
+     * no id yet. A stored id whose remote object is gone is dropped, and the create adopts
+     * whatever the source still manages for this identifier.
      */
-    private function resolvableMembership(
-        ScimLocalTypes $localType,
-        string $localId,
-        ResolvedScimGroup $group,
-    ): ?array {
-        $lidnrs = $group->memberLidnrs;
-        if (0 === count($lidnrs)) {
-            return [];
-        }
-
-        $links = $this->linkRepository->findUserRemoteIds($lidnrs);
-        $missing = array_diff(
-            $lidnrs,
-            array_keys($links),
-        );
-        if ([] !== $missing) {
-            foreach ($missing as $lidnr) {
-                $this->messageBus->dispatch(new SyncUserMessage((int) $lidnr));
-            }
-
-            return null;
-        }
-
-        return array_values($links);
-    }
-
     private function sync(
-        ?ScimRemoteLink $link,
+        Group $group,
         ScimGroup $scimGroup,
     ): ?string {
-        if (null === $link) {
-            return $this->client->createGroup($scimGroup)->remoteId;
+        if (null !== $group->scimId) {
+            try {
+                return $this->client->updateGroup(
+                    $group->scimId,
+                    $scimGroup,
+                )->remoteId;
+            } catch (ScimNotFoundException) {
+                // The remote object is gone; the stored id is stale. Drop it, and the create
+                // below adopts whatever the source still manages for this identifier.
+                $group->scimId = null;
+                $this->entityManager->flush();
+            }
         }
 
-        try {
-            return $this->client->updateGroup(
-                $link->remoteId,
-                $scimGroup,
-            )->remoteId;
-        } catch (ScimNotFoundException) {
-            // The remote group is gone; the link is stale. Drop it, and the create adopts
-            // whatever the source still manages for this identifier.
-            $this->entityManager->remove($link);
-            $this->entityManager->flush();
-
-            return $this->client->createGroup($scimGroup)->remoteId;
-        }
-    }
-
-    private function store(
-        ScimLocalTypes $localType,
-        string $localId,
-        ?string $remoteId,
-        string $hash,
-    ): void {
-        if (null === $remoteId) {
-            $this->logger->error(
-                'The SCIM source returned success without a remote id for {localType}:{localId}.',
-                [
-                    'localType' => $localType->value,
-                    'localId' => $localId,
-                ],
-            );
-
-            return;
-        }
-
-        $link = $this->linkRepository->findByLocal(
-            $localType,
-            $localId,
-        );
-        if (null === $link) {
-            $link = new ScimRemoteLink(
-                $localType,
-                $localId,
-                $remoteId,
-            );
-            $this->entityManager->persist($link);
-        } else {
-            $link->remoteId = $remoteId;
-        }
-
-        $link->payloadHash = $hash;
-        $link->lastSyncedAt = new DateTimeImmutable();
-        $link->lastError = null;
-        $this->entityManager->flush();
-    }
-
-    private function fail(
-        SyncGroupMessage $message,
-        ?ScimRemoteLink $link,
-        ScimException $exception,
-    ): void {
-        if (
-            null !== $link
-            && $this->entityManager->contains($link)
-        ) {
-            $link->lastError = $exception->getMessage();
-            $this->entityManager->flush();
-        }
-
-        $this->logger->warning(
-            'SCIM group sync failed for {localType}:{localId} (remote id {remoteId}): {reason}',
-            [
-                'localType' => $message->getLocalType()->value,
-                'localId' => $message->getLocalId(),
-                'remoteId' => $link?->remoteId,
-                'reason' => $exception->getMessage(),
-            ],
-        );
+        return $this->client->createGroup($scimGroup)->remoteId;
     }
 }

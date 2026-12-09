@@ -35,7 +35,15 @@ final readonly class ScimGroupKey
         'board:',
         'STATUS:',
         'MEMBER:',
+        'GROUP:',
     ];
+
+    /**
+     * The prefix of a custom group's own key scheme. A custom group carries its id under this
+     * prefix as both its source key and its external identifier, so reconcile's {@see isOurs()}
+     * keeps classifying the group and the source can adopt it on create.
+     */
+    public const string CUSTOM_SOURCE_KEY_PREFIX = 'GROUP:';
 
     private function __construct(
         public string $displayName,
@@ -261,5 +269,14 @@ final readonly class ScimGroupKey
             displayName: 'KEYHOLDERS',
             externalId: 'STATUS:keyholders',
         );
+    }
+
+    /**
+     * The external identifier of a custom group: its own id under the sync's key scheme. The
+     * display name is the body's keyholders' own, so no factory here renders one.
+     */
+    public static function customExternalId(int $groupId): string
+    {
+        return self::CUSTOM_SOURCE_KEY_PREFIX . $groupId;
     }
 }

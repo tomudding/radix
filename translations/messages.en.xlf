@@ -517,9 +517,17 @@
         <source>%name% has been a member of a body, or has budgets or statements to their name, so their name stays on record: we have a legal basis under the GDPR to keep it, and the decisions that mention them have to stay correct.</source>
         <target state="translated">%name% has been a member of a body, or has budgets or statements to their name, so their name stays on record: we have a legal basis under the GDPR to keep it, and the decisions that mention them have to stay correct.</target>
       </trans-unit>
+      <trans-unit id="olMQsmo" resname="%name% has been added to the group.">
+        <source>%name% has been added to the group.</source>
+        <target state="translated">%name% has been added to the group.</target>
+      </trans-unit>
       <trans-unit id="Fn3xhKO" resname="%name% has been editing %subject% since %time%.">
         <source>%name% has been editing %subject% since %time%.</source>
         <target state="translated">%name% has been editing %subject% since %time%.</target>
+      </trans-unit>
+      <trans-unit id=".ouKMyK" resname="%name% has been removed from the group.">
+        <source>%name% has been removed from the group.</source>
+        <target state="translated">%name% has been removed from the group.</target>
       </trans-unit>
       <trans-unit id="E9ZBpIE" resname="%name% has hidden their tagged photos.">
         <source>%name% has hidden their tagged photos.</source>
@@ -544,6 +552,10 @@
       <trans-unit id="NLlYcga" resname="%name% has submitted changes to its page for review.">
         <source>%name% has submitted changes to its page for review.</source>
         <target state="translated">%name% has submitted changes to its page for review.</target>
+      </trans-unit>
+      <trans-unit id="AcdNt5F" resname="%name% is already a member of the group.">
+        <source>%name% is already a member of the group.</source>
+        <target state="translated">%name% is already a member of the group.</target>
       </trans-unit>
       <trans-unit id="oPN8.NH" resname="%name% will be able to sign in to the career portal again.">
         <source>%name% will be able to sign in to the career portal again.</source>
@@ -769,9 +781,9 @@
         <source>A poll cannot be sent back for changes. Turning it down lets the member rewrite the question and ask again.</source>
         <target state="translated">A poll cannot be sent back for changes. Turning it down lets the member rewrite the question and ask again.</target>
       </trans-unit>
-      <trans-unit id="4C5x5TL" resname="A push is dispatched to the worker queue and runs there; an object whose payload is unchanged is skipped. The nightly reconciliation additionally compares against what the source holds, which a push alone cannot see.">
-        <source>A push is dispatched to the worker queue and runs there; an object whose payload is unchanged is skipped. The nightly reconciliation additionally compares against what the source holds, which a push alone cannot see.</source>
-        <target>A push is dispatched to the worker queue and runs there; an object whose payload is unchanged is skipped. The nightly reconciliation additionally compares against what the source holds, which a push alone cannot see.</target>
+      <trans-unit id="aDJQcZB" resname="A push is dispatched to the worker queue and runs there; every push carries the full state, so it repairs whatever the source changed out of band. The nightly reconciliation additionally deactivates accounts of members the register no longer holds.">
+        <source>A push is dispatched to the worker queue and runs there; every push carries the full state, so it repairs whatever the source changed out of band. The nightly reconciliation additionally deactivates accounts of members the register no longer holds.</source>
+        <target state="translated">A push is dispatched to the worker queue and runs there; every push carries the full state, so it repairs whatever the source changed out of band. The nightly reconciliation additionally deactivates accounts of members the register no longer holds.</target>
       </trans-unit>
       <trans-unit id="fkgBHTw" resname="A question belongs to one sign-up list, so write to a single list to fill in what people answered.">
         <source>A question belongs to one sign-up list, so write to a single list to fill in what people answered.</source>
@@ -1136,6 +1148,10 @@
       <trans-unit id="MJD3m3Q" resname="Add label">
         <source>Add label</source>
         <target state="translated">Add label</target>
+      </trans-unit>
+      <trans-unit id="lO4fT.H" resname="Add member">
+        <source>Add member</source>
+        <target state="translated">Add member</target>
       </trans-unit>
       <trans-unit id="820YnYt" resname="Add one below to start recording what was decided.">
         <source>Add one below to start recording what was decided.</source>
@@ -1701,6 +1717,10 @@
         <source>Association magazine</source>
         <target state="translated">Association magazine</target>
       </trans-unit>
+      <trans-unit id="YFouKzO" resname="Association-wide drops">
+        <source>Association-wide drops</source>
+        <target state="translated">Association-wide drops</target>
+      </trans-unit>
       <trans-unit id="fS2Q0GL" resname="At least one mutation is required.">
         <source>At least one mutation is required.</source>
         <target state="translated">At least one mutation is required.</target>
@@ -2024,14 +2044,6 @@
       <trans-unit id="ppP2kVG" resname="Body Regulation">
         <source>Body Regulation</source>
         <target state="translated">Body Regulation</target>
-      </trans-unit>
-      <trans-unit id="V2HG5Ru" resname="Body function">
-        <source>Body function</source>
-        <target state="translated">Body function</target>
-      </trans-unit>
-      <trans-unit id="qJOzLdw" resname="Body functions">
-        <source>Body functions</source>
-        <target state="translated">Body functions</target>
       </trans-unit>
       <trans-unit id="jNfIQmd" resname="Body labels">
         <source>Body labels</source>
@@ -2809,6 +2821,10 @@
         <source>Create external application</source>
         <target>Create external application</target>
       </trans-unit>
+      <trans-unit id="jvcQ6Lx" resname="Create group">
+        <source>Create group</source>
+        <target state="translated">Create group</target>
+      </trans-unit>
       <trans-unit id="Noj5uJ4" resname="Create my account">
         <source>Create my account</source>
         <target state="translated">Create my account</target>
@@ -2860,6 +2876,10 @@
       <trans-unit id="ql421nq" resname="Custom">
         <source>Custom</source>
         <target>Custom</target>
+      </trans-unit>
+      <trans-unit id="36UPxCa" resname="Custom groups">
+        <source>Custom groups</source>
+        <target state="translated">Custom groups</target>
       </trans-unit>
       <trans-unit id="845OMMC" resname="DQL documentation">
         <source>DQL documentation</source>
@@ -3077,6 +3097,10 @@
         <source>Delete album</source>
         <target state="translated">Delete album</target>
       </trans-unit>
+      <trans-unit id="8oMTYzd" resname="Delete group">
+        <source>Delete group</source>
+        <target state="translated">Delete group</target>
+      </trans-unit>
       <trans-unit id="QyI5MyM" resname="Delete photos">
         <source>Delete photos</source>
         <target state="translated">Delete photos</target>
@@ -3088,6 +3112,10 @@
       <trans-unit id="JeaCB9H" resname="Delete this decision?">
         <source>Delete this decision?</source>
         <target state="translated">Delete this decision?</target>
+      </trans-unit>
+      <trans-unit id="SM_lglc" resname="Delete this group?">
+        <source>Delete this group?</source>
+        <target state="translated">Delete this group?</target>
       </trans-unit>
       <trans-unit id="P21LgGI" resname="Delete this news item?">
         <source>Delete this news item?</source>
@@ -4093,10 +4121,6 @@
         <source>Failed messages</source>
         <target state="translated">Failed messages</target>
       </trans-unit>
-      <trans-unit id="OOl6ftB" resname="Failed pushes">
-        <source>Failed pushes</source>
-        <target>Failed pushes</target>
-      </trans-unit>
       <trans-unit id="mkhl67L" resname="Failures">
         <source>Failures</source>
         <target state="translated">Failures</target>
@@ -4528,6 +4552,14 @@
       <trans-unit id="adavx0A" resname="Grantee">
         <source>Grantee</source>
         <target state="translated">Grantee</target>
+      </trans-unit>
+      <trans-unit id="ZqmQ97D" resname="Group">
+        <source>Group</source>
+        <target state="translated">Group</target>
+      </trans-unit>
+      <trans-unit id="tfHGWb6" resname="Groups">
+        <source>Groups</source>
+        <target state="translated">Groups</target>
       </trans-unit>
       <trans-unit id="SSsvGvC" resname="Guaranteed roles">
         <source>Guaranteed roles</source>
@@ -5389,10 +5421,6 @@
         <source>Link virtual counterpart</source>
         <target state="translated">Link virtual counterpart</target>
       </trans-unit>
-      <trans-unit id="Ti_Hz6s" resname="Linked objects">
-        <source>Linked objects</source>
-        <target>Linked objects</target>
-      </trans-unit>
       <trans-unit id="Dz0Nyiu" resname="Links">
         <source>Links</source>
         <target state="translated">Links</target>
@@ -5440,6 +5468,10 @@
       <trans-unit id="l7vSiQN" resname="Loading tags…">
         <source>Loading tags…</source>
         <target>Loading tags…</target>
+      </trans-unit>
+      <trans-unit id="heOp4LG" resname="Local-only drops">
+        <source>Local-only drops</source>
+        <target state="translated">Local-only drops</target>
       </trans-unit>
       <trans-unit id="nODxdW." resname="Location">
         <source>Location</source>
@@ -5625,9 +5657,17 @@
         <source>Manage</source>
         <target state="translated">Manage</target>
       </trans-unit>
+      <trans-unit id="15TYJHP" resname="Manage a body's groups">
+        <source>Manage a body's groups</source>
+        <target state="translated">Manage a body's groups</target>
+      </trans-unit>
       <trans-unit id="QdUl1i9" resname="Manage all vacancies">
         <source>Manage all vacancies</source>
         <target state="translated">Manage all vacancies</target>
+      </trans-unit>
+      <trans-unit id="qKEfvqd" resname="Manage groups">
+        <source>Manage groups</source>
+        <target state="translated">Manage groups</target>
       </trans-unit>
       <trans-unit id="Zqc1Y9t" resname="Manage library">
         <source>Manage library</source>
@@ -5749,10 +5789,6 @@
         <source>Member</source>
         <target state="translated">Member</target>
       </trans-unit>
-      <trans-unit id="hBQGV6n" resname="Member %lidnr%">
-        <source>Member %lidnr%</source>
-        <target>Member %lidnr%</target>
-      </trans-unit>
       <trans-unit id="cBoaNoc" resname="Member %number% · Generation %generation% · Expires %expiration%">
         <source>Member %number% · Generation %generation% · Expires %expiration%</source>
         <target state="translated">Member %number% · Generation %generation% · Expires %expiration%</target>
@@ -5764,6 +5800,10 @@
       <trans-unit id="QPkiU3s" resname="Member Number">
         <source>Member Number</source>
         <target state="translated">Member Number</target>
+      </trans-unit>
+      <trans-unit id="IyjAXaH" resname="Member accounts">
+        <source>Member accounts</source>
+        <target state="translated">Member accounts</target>
       </trans-unit>
       <trans-unit id="XPAoaC." resname="Member already has a future membership.">
         <source>Member already has a future membership.</source>
@@ -6153,6 +6193,10 @@
         <source>Never fetched</source>
         <target state="translated">Never fetched</target>
       </trans-unit>
+      <trans-unit id="JTSXPNi" resname="Never pushed">
+        <source>Never pushed</source>
+        <target state="translated">Never pushed</target>
+      </trans-unit>
       <trans-unit id="qlGsk4M" resname="Never synced">
         <source>Never synced</source>
         <target>Never synced</target>
@@ -6176,6 +6220,10 @@
       <trans-unit id="uYbxb6i" resname="New backup codes were generated for your account from %name%.">
         <source>New backup codes were generated for your account from %name%.</source>
         <target state="translated">New backup codes were generated for your account from %name%.</target>
+      </trans-unit>
+      <trans-unit id="voI5eSQ" resname="New custom group">
+        <source>New custom group</source>
+        <target state="translated">New custom group</target>
       </trans-unit>
       <trans-unit id="59X.YoF" resname="New expiration">
         <source>New expiration</source>
@@ -6301,6 +6349,10 @@
         <source>No banner.</source>
         <target state="translated">No banner.</target>
       </trans-unit>
+      <trans-unit id="IBRyU4r" resname="No bodies in the register.">
+        <source>No bodies in the register.</source>
+        <target state="translated">No bodies in the register.</target>
+      </trans-unit>
       <trans-unit id="v8m6kMB" resname="No bodies match the current filters.">
         <source>No bodies match the current filters.</source>
         <target>No bodies match the current filters.</target>
@@ -6372,6 +6424,10 @@
       <trans-unit id="lF1vLam" resname="No documents were uploaded under this agenda point.">
         <source>No documents were uploaded under this agenda point.</source>
         <target state="translated">No documents were uploaded under this agenda point.</target>
+      </trans-unit>
+      <trans-unit id="NODuj9e" resname="No drops have been pushed yet.">
+        <source>No drops have been pushed yet.</source>
+        <target state="translated">No drops have been pushed yet.</target>
       </trans-unit>
       <trans-unit id="aOcQUCS" resname="No e-mail on record">
         <source>No e-mail on record</source>
@@ -6473,6 +6529,10 @@
         <source>No members match the current filters.</source>
         <target state="translated">No members match the current filters.</target>
       </trans-unit>
+      <trans-unit id="HJVfYbO" resname="No members yet.">
+        <source>No members yet.</source>
+        <target state="translated">No members yet.</target>
+      </trans-unit>
       <trans-unit id="X7whl.T" resname="No membership expires soon and nothing is missing.">
         <source>No membership expires soon and nothing is missing.</source>
         <target state="translated">No membership expires soon and nothing is missing.</target>
@@ -6524,10 +6584,6 @@
       <trans-unit id="mmkXeDi" resname="No poll matches what you are looking for.">
         <source>No poll matches what you are looking for.</source>
         <target state="translated">No poll matches what you are looking for.</target>
-      </trans-unit>
-      <trans-unit id="84BOYJb" resname="No push has failed. The worker records the error text here when one does.">
-        <source>No push has failed. The worker records the error text here when one does.</source>
-        <target>No push has failed. The worker records the error text here when one does.</target>
       </trans-unit>
       <trans-unit id="bW9Fmj6" resname="No questions are asked on this list.">
         <source>No questions are asked on this list.</source>
@@ -6909,9 +6965,9 @@
         <source>Number of subscriptions: %count%</source>
         <target>Number of subscriptions: %count%</target>
       </trans-unit>
-      <trans-unit id="6I_GkHq" resname="Object">
-        <source>Object</source>
-        <target>Object</target>
+      <trans-unit id="4oC.9uE" resname="Objects the source manages">
+        <source>Objects the source manages</source>
+        <target state="translated">Objects the source manages</target>
       </trans-unit>
       <trans-unit id="wBbSi_k" resname="Off">
         <source>Off</source>
@@ -9449,10 +9505,6 @@
         <source>Status</source>
         <target state="translated">Status</target>
       </trans-unit>
-      <trans-unit id="MG2F8rx" resname="Statuses">
-        <source>Statuses</source>
-        <target>Statuses</target>
-      </trans-unit>
       <trans-unit id="4uoWKbc" resname="Staying at the university">
         <source>Staying at the university</source>
         <target state="translated">Staying at the university</target>
@@ -9897,6 +9949,10 @@
         <source>The board</source>
         <target state="translated">The board</target>
       </trans-unit>
+      <trans-unit id="BuKIXDx" resname="The board and status drops are derived from the register and read-only; their membership follows the projection. A push failure leaves the last sync timestamp stale; the worker records the error text in its failed transport and the logs.">
+        <source>The board and status drops are derived from the register and read-only; their membership follows the projection. A push failure leaves the last sync timestamp stale; the worker records the error text in its failed transport and the logs.</source>
+        <target state="translated">The board and status drops are derived from the register and read-only; their membership follows the projection. A push failure leaves the last sync timestamp stale; the worker records the error text in its failed transport and the logs.</target>
+      </trans-unit>
       <trans-unit id="CAN_eWO" resname="The board did not agree to this question. Rewrite it below and it goes back to them with what they refused alongside it.">
         <source>The board did not agree to this question. Rewrite it below and it goes back to them with what they refused alongside it.</source>
         <target state="translated">The board did not agree to this question. Rewrite it below and it goes back to them with what they refused alongside it.</target>
@@ -10008,6 +10064,10 @@
       <trans-unit id="HLXr_Lk" resname="The cover is a mosaic of the album's photos. Regenerate it after adding or removing photos; it updates here automatically once ready.">
         <source>The cover is a mosaic of the album's photos. Regenerate it after adding or removing photos; it updates here automatically once ready.</source>
         <target state="translated">The cover is a mosaic of the album's photos. Regenerate it after adding or removing photos; it updates here automatically once ready.</target>
+      </trans-unit>
+      <trans-unit id="nyjZsAb" resname="The custom SCIM groups of a body are managed by its keyholders — the chair and the secretary — and by the administrators. The local-only drops are derived from the register and are read-only.">
+        <source>The custom SCIM groups of a body are managed by its keyholders — the chair and the secretary — and by the administrators. The local-only drops are derived from the register and are read-only.</source>
+        <target state="translated">The custom SCIM groups of a body are managed by its keyholders — the chair and the secretary — and by the administrators. The local-only drops are derived from the register and are read-only.</target>
       </trans-unit>
       <trans-unit id="A6uQCCE" resname="The data export you asked for is ready.">
         <source>The data export you asked for is ready.</source>
@@ -10153,6 +10213,22 @@
         <source>The full sync has been dispatched to the worker queue.</source>
         <target>The full sync has been dispatched to the worker queue.</target>
       </trans-unit>
+      <trans-unit id="hlFLleD" resname="The group goes with its membership. The object on the SCIM source is kept, and the nightly reconciliation reports it as an orphan rather than deleting it.">
+        <source>The group goes with its membership. The object on the SCIM source is kept, and the nightly reconciliation reports it as an orphan rather than deleting it.</source>
+        <target state="translated">The group goes with its membership. The object on the SCIM source is kept, and the nightly reconciliation reports it as an orphan rather than deleting it.</target>
+      </trans-unit>
+      <trans-unit id="tlZSVhx" resname="The group has been created.">
+        <source>The group has been created.</source>
+        <target state="translated">The group has been created.</target>
+      </trans-unit>
+      <trans-unit id="qgjA6ey" resname="The group has been deleted; the SCIM source keeps its object, and the reconciliation reports it.">
+        <source>The group has been deleted; the SCIM source keeps its object, and the reconciliation reports it.</source>
+        <target state="translated">The group has been deleted; the SCIM source keeps its object, and the reconciliation reports it.</target>
+      </trans-unit>
+      <trans-unit id="rDGyiO1" resname="The group has been saved.">
+        <source>The group has been saved.</source>
+        <target state="translated">The group has been saved.</target>
+      </trans-unit>
       <trans-unit id="o3N.0Uq" resname="The image to crop">
         <source>The image to crop</source>
         <target state="translated">The image to crop</target>
@@ -10221,6 +10297,10 @@
         <source>The link emailed to %email% stops working and no account is created.</source>
         <target state="translated">The link emailed to %email% stops working and no account is created.</target>
       </trans-unit>
+      <trans-unit id="DRVa5o3" resname="The local-only drops are derived from the register on every push and cannot be edited here. Custom groups store their membership and are pushed as it stands.">
+        <source>The local-only drops are derived from the register on every push and cannot be edited here. Custom groups store their membership and are pushed as it stands.</source>
+        <target state="translated">The local-only drops are derived from the register on every push and cannot be edited here. Custom groups store their membership and are pushed as it stands.</target>
+      </trans-unit>
       <trans-unit id="jD2rvOx" resname="The logo could not be stored, so the previous one is still in use.">
         <source>The logo could not be stored, so the previous one is still in use.</source>
         <target state="translated">The logo could not be stored, so the previous one is still in use.</target>
@@ -10232,6 +10312,10 @@
       <trans-unit id="HlEyhN2" resname="The meeting votes on this document.">
         <source>The meeting votes on this document.</source>
         <target state="translated">The meeting votes on this document.</target>
+      </trans-unit>
+      <trans-unit id="iEh8cr2" resname="The member could not be added.">
+        <source>The member could not be added.</source>
+        <target state="translated">The member could not be added.</target>
       </trans-unit>
       <trans-unit id="miIqAD3" resname="The minutes of this meeting. Uploading them marks the meeting complete for members, even if no decisions were taken.">
         <source>The minutes of this meeting. Uploading them marks the meeting complete for members, even if no decisions were taken.</source>
@@ -10573,6 +10657,10 @@
         <source>There is no banner on the website yet.</source>
         <target state="translated">There is no banner on the website yet.</target>
       </trans-unit>
+      <trans-unit id="8PkT.iC" resname="There is no member with that membership number.">
+        <source>There is no member with that membership number.</source>
+        <target state="translated">There is no member with that membership number.</target>
+      </trans-unit>
       <trans-unit id="3EvuDat" resname="There is no news here yet.">
         <source>There is no news here yet.</source>
         <target state="translated">There is no news here yet.</target>
@@ -10708,6 +10796,14 @@
       <trans-unit id="RiHJQBU" resname="This album does not contain any photos.">
         <source>This album does not contain any photos.</source>
         <target>This album does not contain any photos.</target>
+      </trans-unit>
+      <trans-unit id="dDedMuu" resname="This body has no custom groups yet.">
+        <source>This body has no custom groups yet.</source>
+        <target state="translated">This body has no custom groups yet.</target>
+      </trans-unit>
+      <trans-unit id="v.XuYnb" resname="This body has no groups yet.">
+        <source>This body has no groups yet.</source>
+        <target state="translated">This body has no groups yet.</target>
       </trans-unit>
       <trans-unit id="FwBHIYr" resname="This body has no page yet.">
         <source>This body has no page yet.</source>
